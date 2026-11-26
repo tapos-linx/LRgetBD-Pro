@@ -726,4 +726,42 @@ describe('Phase 4-7: Nationwide Geographic Discovery & Batching', () => {
       vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
     }
   });
+
+  it('Scenario 18: Handles getter-only Window/globalThis fetch descriptor without throwing TypeError', async () => {
+    const originalDesc = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+    const getterCaptured: GeoFetchDebugEntry[] = [];
+    const getterFetchImpl = vi.fn().mockResolvedValue(
+      new Response('<html>Blocked</html>', {
+        status: 403,
+        statusText: 'Forbidden',
+        headers: { 'content-type': 'text/html' },
+      })
+    );
+
+    // Simulate browser/iframe Window where `fetch` has only a getter (no setter)
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      enumerable: true,
+      get: () => getterFetchImpl as unknown as typeof fetch,
+    });
+
+    const uninstall = installEporchaFetchInterceptor((entry) => {
+      getterCaptured.push(entry);
+    });
+
+    try {
+      const res = await globalThis.fetch('https://eporcha.tech/api/dlrms/upazilas?DISTRICT_BBS_CODE=19');
+      expect(res.status).toBe(403);
+      expect(getterCaptured).toHaveLength(1);
+      expect(getterCaptured[0].httpStatus).toBe(403);
+      expect(getterCaptured[0].rawBody).toContain('Blocked');
+    } finally {
+      uninstall();
+      const restoredDesc = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+      expect(typeof restoredDesc?.get).toBe('function');
+      if (originalDesc) {
+        Object.defineProperty(globalThis, 'fetch', originalDesc);
+      }
+    }
+  });
 });

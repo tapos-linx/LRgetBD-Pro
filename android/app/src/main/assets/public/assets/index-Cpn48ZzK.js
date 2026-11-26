@@ -51687,7 +51687,7 @@ async function computeSha256Hex(buffer) {
 		return Array.from(new Uint8Array(hashBuffer)).map((b) => b.toString(16).padStart(2, "0")).join("");
 	}
 	const { createHash } = await __vitePreload(async () => {
-		const { createHash } = await import("./__vite-browser-external-BIWEu5wq.js").then((m) => /* @__PURE__ */ __toESM(m.default, 1));
+		const { createHash } = await import("./__vite-browser-external-6lkiMuDQ.js").then((m) => /* @__PURE__ */ __toESM(m.default, 1));
 		return { createHash };
 	}, []);
 	return createHash("sha256").update(new Uint8Array(buffer)).digest("hex");
@@ -65398,12 +65398,12 @@ function installEporchaFetchInterceptor(onErrorEntry) {
 	const originalFetch = globalThis.fetch;
 	const interceptedFetch = async (input, init) => {
 		const requestUrl = extractUrlFromFetchInput(input);
-		if (!(requestUrl.includes("eporcha.tech") || requestUrl.includes("/api/eporcha-proxy"))) return originalFetch(input, init);
+		if (!(requestUrl.includes("eporcha.tech") || requestUrl.includes("/api/eporcha-proxy"))) return originalFetch.call(globalThis, input, init);
 		const targetUrl = resolveTargetPortalUrl(requestUrl);
 		const transport = requestUrl.includes("/api/eporcha-proxy") ? "FETCH_PROXY" : "FETCH_DIRECT";
 		let response;
 		try {
-			response = await originalFetch(input, init);
+			response = await originalFetch.call(globalThis, input, init);
 		} catch (err) {
 			onErrorEntry({
 				id: `dbg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -65464,10 +65464,33 @@ function installEporchaFetchInterceptor(onErrorEntry) {
 		} catch {}
 		return response;
 	};
-	globalThis.fetch = interceptedFetch;
-	return () => {
-		if (globalThis.fetch === interceptedFetch) globalThis.fetch = originalFetch;
-	};
+	const ownDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+	try {
+		if (ownDescriptor && "value" in ownDescriptor && ownDescriptor.writable) {
+			globalThis.fetch = interceptedFetch;
+			return () => {
+				try {
+					if (globalThis.fetch === interceptedFetch) globalThis.fetch = originalFetch;
+				} catch {}
+			};
+		}
+		if (!ownDescriptor || ownDescriptor.configurable) {
+			Object.defineProperty(globalThis, "fetch", {
+				value: interceptedFetch,
+				configurable: true,
+				writable: true,
+				enumerable: ownDescriptor?.enumerable ?? true
+			});
+			return () => {
+				try {
+					if (globalThis.fetch !== interceptedFetch) return;
+					if (ownDescriptor) Object.defineProperty(globalThis, "fetch", ownDescriptor);
+					else delete globalThis.fetch;
+				} catch {}
+			};
+		}
+	} catch {}
+	return () => {};
 }
 function useCascadingGeo() {
 	const divisions = BANGLADESH_NATIONWIDE_HIERARCHY;

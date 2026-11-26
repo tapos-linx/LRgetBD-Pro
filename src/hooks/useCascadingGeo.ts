@@ -67,7 +67,7 @@ export function installEporchaFetchInterceptor(
       requestUrl.includes('eporcha.tech') || requestUrl.includes('/api/eporcha-proxy');
 
     if (!isEporchaTarget) {
-      return originalFetch(input, init);
+      return originalFetch.call(globalThis, input, init);
     }
 
     const targetUrl = resolveTargetPortalUrl(requestUrl);
@@ -77,7 +77,7 @@ export function installEporchaFetchInterceptor(
 
     let response: Response;
     try {
-      response = await originalFetch(input, init);
+      response = await originalFetch.call(globalThis, input, init);
     } catch (err) {
       onErrorEntry({
         id: `dbg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -161,12 +161,47 @@ export function installEporchaFetchInterceptor(
     return response;
   };
 
-  globalThis.fetch = interceptedFetch;
-  return () => {
-    if (globalThis.fetch === interceptedFetch) {
-      globalThis.fetch = originalFetch;
+  const ownDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+
+  try {
+    if (ownDescriptor && 'value' in ownDescriptor && ownDescriptor.writable) {
+      globalThis.fetch = interceptedFetch;
+      return () => {
+        try {
+          if (globalThis.fetch === interceptedFetch) {
+            globalThis.fetch = originalFetch;
+          }
+        } catch {
+          // Ignore restore errors
+        }
+      };
     }
-  };
+
+    if (!ownDescriptor || ownDescriptor.configurable) {
+      Object.defineProperty(globalThis, 'fetch', {
+        value: interceptedFetch,
+        configurable: true,
+        writable: true,
+        enumerable: ownDescriptor?.enumerable ?? true,
+      });
+      return () => {
+        try {
+          if (globalThis.fetch !== interceptedFetch) return;
+          if (ownDescriptor) {
+            Object.defineProperty(globalThis, 'fetch', ownDescriptor);
+          } else {
+            delete (globalThis as Record<string, unknown>).fetch;
+          }
+        } catch {
+          // Ignore restore errors
+        }
+      };
+    }
+  } catch {
+    // Locked/getter-only Window.fetch cannot be overridden; fall back safely to geoDiscovery.onDebugError
+  }
+
+  return () => {};
 }
 
 export interface UseCascadingGeoReturn {
