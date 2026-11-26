@@ -4,6 +4,7 @@ import {
   DivisionNode,
   GeoFetchDebugEntry,
   GeoSourceStatus,
+  MouzaLoadState,
   MouzaNode,
   UpazilaNode,
 } from '../types/land';
@@ -225,6 +226,7 @@ export interface UseCascadingGeoReturn {
   discoveryStatus: string | null;
   geoSourceStatus: GeoSourceStatus | null;
   discoveryError: string | null;
+  mouzaLoadState: MouzaLoadState;
 
   // Temporary Discovery Debug Log Interceptor Overlay
   debugLogs: GeoFetchDebugEntry[];
@@ -309,6 +311,18 @@ export function useCascadingGeo(): UseCascadingGeoReturn {
     initialMouzas.length > 0 ? 'LOCAL_DATASET' : null
   );
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  const [mouzaLoadState, setMouzaLoadState] = useState<MouzaLoadState>(() =>
+    initialMouzas.length > 0 && initialUpazila
+      ? {
+          status: 'SUCCESS',
+          items: initialMouzas,
+          source: 'LOCAL_DATASET',
+          upazilaId: initialUpazila.id,
+          endpointOrAssetPath: 'bundled://bangladeshNationwideHierarchy#nabinagar-176',
+          retrievedAt: new Date().toISOString(),
+        }
+      : { status: 'IDLE' }
+  );
   const [debugLogs, setDebugLogs] = useState<GeoFetchDebugEntry[]>([]);
   const [isDebugOverlayOpen, setIsDebugOverlayOpen] = useState(false);
   const upazilaRequestSeqRef = useRef(0);
@@ -432,6 +446,7 @@ export function useCascadingGeo(): UseCascadingGeoReturn {
         setDiscoveryStatus(null);
         setGeoSourceStatus(null);
         setDiscoveryError(null);
+        setMouzaLoadState({ status: 'IDLE' });
         return;
       }
 
@@ -470,6 +485,16 @@ export function useCascadingGeo(): UseCascadingGeoReturn {
         setSelectedMouzaIds(allMouzaIds);
         setGeoSourceStatus('LOCAL_DATASET');
         setDiscoveryError(null);
+        setMouzaLoadState({
+          status: 'SUCCESS',
+          items: fullMouzaList,
+          source: 'LOCAL_DATASET',
+          upazilaId: upzId,
+          upazilaBbs: authUpz.bbsCode,
+          districtBbs: authUpz.districtBbsCode,
+          endpointOrAssetPath: 'bundled://bangladeshNationwideHierarchy',
+          retrievedAt: new Date().toISOString(),
+        });
         setDiscoveryStatus(
           `${upzPrefix}Loaded ${fullMouzaList.length} Mouzas for ${upzName} (Local Dataset). Selected ${allMouzaIds.length} Mouzas (100%).`
         );
@@ -481,6 +506,11 @@ export function useCascadingGeo(): UseCascadingGeoReturn {
 
       setIsDiscovering(true);
       setDiscoveryError(null);
+      setMouzaLoadState({
+        status: 'LOADING',
+        upazilaId: upzId,
+        districtId: effectiveDistrictId,
+      });
       setDiscoveryStatus(
         `${upzPrefix}Querying eporcha.tech API for Mouzas in ${upzName}...`
       );
@@ -513,12 +543,40 @@ export function useCascadingGeo(): UseCascadingGeoReturn {
           appendDebugLog(summary.debugDiagnostic);
         }
 
+        if (summary.sourceStatus === 'FAILED' || summary.totalFound === 0) {
+          setMouzaLoadState({
+            status: 'ERROR',
+            upazilaId: upzId,
+            upazilaBbs: summary.bbsCode || authUpz?.bbsCode,
+            districtBbs: summary.districtBbsCode || authUpz?.districtBbsCode,
+            httpCode: summary.httpStatus ?? summary.debugDiagnostic?.httpStatus ?? null,
+            endpointOrAssetPath: summary.portalUrl || 'eporcha.tech/api/dlrms/mouzas/jl-numbers',
+            rawMessage: summary.errorMessage || `No Mouza records found for ${upzName}.`,
+          });
+        } else {
+          setMouzaLoadState({
+            status: 'SUCCESS',
+            items: fullMouzaList,
+            source: summary.sourceStatus,
+            upazilaId: upzId,
+            upazilaBbs: summary.bbsCode || authUpz?.bbsCode,
+            districtBbs: summary.districtBbsCode || authUpz?.districtBbsCode,
+            endpointOrAssetPath: summary.portalUrl,
+            retrievedAt: summary.retrievedAt,
+          });
+        }
+
         if (summary.sourceStatus === 'FAILED') {
           setDiscoveryStatus(
             `${upzPrefix}Discovery failed for ${upzName}: ${summary.errorMessage || 'Unable to query upstream source.'}`
           );
         } else if (summary.totalFound > 0) {
-          const sourceLabel = summary.isLive ? 'Live Portal Source' : 'Local Dataset';
+          const sourceLabel =
+            summary.sourceStatus === 'CACHED'
+              ? 'Offline Cache'
+              : summary.isLive
+              ? 'Live Portal Source'
+              : 'Local Dataset';
           setDiscoveryStatus(
             `${upzPrefix}Found ${summary.totalFound} Mouzas for ${summary.upazilaNameEn || upzName} (${sourceLabel}). Selected ${allMouzaIds.length} Mouzas (100%).`
           );
@@ -533,6 +591,15 @@ export function useCascadingGeo(): UseCascadingGeoReturn {
         console.error('Mouza URL Discovery Failed:', err);
         setGeoSourceStatus('FAILED');
         setDiscoveryError(msg);
+        setMouzaLoadState({
+          status: 'ERROR',
+          upazilaId: upzId,
+          upazilaBbs: authUpz?.bbsCode,
+          districtBbs: authUpz?.districtBbsCode,
+          httpCode: null,
+          endpointOrAssetPath: 'eporcha.tech/api/dlrms/mouzas/jl-numbers',
+          rawMessage: msg,
+        });
         setDiscoveryStatus(`Failed to fetch Mouzas for ${upzName}: ${msg}`);
       } finally {
         if (requestSeq === upazilaRequestSeqRef.current) {
@@ -844,6 +911,7 @@ export function useCascadingGeo(): UseCascadingGeoReturn {
     discoveryStatus,
     geoSourceStatus,
     discoveryError,
+    mouzaLoadState,
 
     debugLogs,
     isDebugOverlayOpen,

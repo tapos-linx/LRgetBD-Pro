@@ -51687,7 +51687,7 @@ async function computeSha256Hex(buffer) {
 		return Array.from(new Uint8Array(hashBuffer)).map((b) => b.toString(16).padStart(2, "0")).join("");
 	}
 	const { createHash } = await __vitePreload(async () => {
-		const { createHash } = await import("./__vite-browser-external-6lkiMuDQ.js").then((m) => /* @__PURE__ */ __toESM(m.default, 1));
+		const { createHash } = await import("./__vite-browser-external-BgKf3Yao.js").then((m) => /* @__PURE__ */ __toESM(m.default, 1));
 		return { createHash };
 	}, []);
 	return createHash("sha256").update(new Uint8Array(buffer)).digest("hex");
@@ -64761,6 +64761,22 @@ function formatPortalNameEn(raw) {
 function normalizeLookupKey(raw) {
 	return String(raw || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
 }
+function normalizeBengaliLookupKey(raw, stripHasanta = false) {
+	let normalized = String(raw || "").normalize("NFKC").trim().replace(/[\u200B-\u200D\uFEFF\s]+/g, "");
+	if (stripHasanta) normalized = normalized.replace(/\u09CD/g, "");
+	return normalized;
+}
+function normalizeBbsNumber(raw) {
+	const str = String(raw ?? "").trim();
+	if (!/^\d+$/.test(str)) return "";
+	return String(parseInt(str, 10));
+}
+function padBbsCode(raw) {
+	const str = String(raw ?? "").trim();
+	if (!str) return "";
+	if (/^\d{1,2}$/.test(str)) return str.padStart(2, "0");
+	return str;
+}
 function isNativeCapacitorRuntime() {
 	try {
 		return typeof Capacitor?.isNativePlatform === "function" && Capacitor.isNativePlatform();
@@ -64772,20 +64788,20 @@ var NATIVE_PORTAL_HEADERS = {
 	Accept: "application/json,text/plain,*/*",
 	"Accept-Language": "bn-BD,bn;q=0.9,en-US;q=0.8,en;q=0.7",
 	Referer: "https://eporcha.tech/",
-	Origin: "https://eporcha.tech",
-	"X-Requested-With": "XMLHttpRequest",
-	"User-Agent": "Mozilla/5.0 (Linux; Android 16; CPH2689) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+	"User-Agent": "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 };
+var MOUZA_CACHE_STORAGE_KEY = "lrgetbd_mouza_cache_v2_1_1";
 /**
 * Live Geographic Discovery Service for eporcha.tech.
 * Enforces strict parent-child matching, malformed/HTML rejection,
-* native CapacitorHttp execution on Android APK (avoiding localhost SPA fallback),
-* and honest provenance (LIVE_SOURCE vs LOCAL_DATASET vs FAILED / NOT_FOUND).
+* native CapacitorHttp execution on Android APK (with CookieJar, 20s timeouts, and retries),
+* leading-zero BBS normalization, persistent verified cache fallback, and honest provenance.
 */
 var GeoDiscoveryService = class {
 	constructor() {
 		this.baseUrl = "https://eporcha.tech/api";
 		this.liveUpazilaBbsCache = /* @__PURE__ */ new Map();
+		this.cookieJar = /* @__PURE__ */ new Map();
 		this.debugListeners = /* @__PURE__ */ new Set();
 	}
 	onDebugError(listener) {
@@ -64813,7 +64829,16 @@ var GeoDiscoveryService = class {
 		return out;
 	}
 	cacheDiscoveredUpazilaBbs(districtId, upazilaId, record) {
-		this.liveUpazilaBbsCache.set(`${districtId}::${upazilaId}`, record);
+		const normalizedRecord = {
+			...record,
+			BBS_CODE: padBbsCode(record.BBS_CODE),
+			DISTRICT_BBS_CODE: padBbsCode(record.DISTRICT_BBS_CODE)
+		};
+		this.liveUpazilaBbsCache.set(`${districtId}::${upazilaId}`, normalizedRecord);
+		const normSlug = normalizeLookupKey(upazilaId.replace(/^upz-/, ""));
+		if (normSlug) this.liveUpazilaBbsCache.set(`${districtId}::norm:${normSlug}`, normalizedRecord);
+		const normBbs = normalizeBbsNumber(record.BBS_CODE);
+		if (normBbs) this.liveUpazilaBbsCache.set(`${districtId}::bbs:${normBbs}`, normalizedRecord);
 	}
 	parseJsonValue(raw) {
 		if (typeof raw === "string") {
@@ -64877,70 +64902,194 @@ var GeoDiscoveryService = class {
 			...params
 		};
 	}
+	captureCookiesFromHeaders(headers) {
+		if (!headers || typeof headers !== "object") return;
+		for (const [key, val] of Object.entries(headers)) {
+			if (key.toLowerCase() !== "set-cookie" || !val) continue;
+			const cookieLines = Array.isArray(val) ? val.map(String) : String(val).split(/,\s*(?=[^;,=\s]+=[^;,]+)/);
+			for (const line of cookieLines) {
+				const pair = line.split(";")[0]?.trim();
+				if (!pair) continue;
+				const eqIdx = pair.indexOf("=");
+				if (eqIdx > 0) {
+					const name = pair.slice(0, eqIdx).trim();
+					const value = pair.slice(eqIdx + 1).trim();
+					if (name) this.cookieJar.set(name, value);
+				}
+			}
+		}
+	}
+	buildNativeRequestHeaders() {
+		const headers = { ...NATIVE_PORTAL_HEADERS };
+		if (this.cookieJar.size > 0) headers.Cookie = Array.from(this.cookieJar.entries()).map(([k, v]) => `${k}=${v}`).join("; ");
+		return headers;
+	}
+	async runPortalSessionHandshake() {
+		try {
+			const res = await CapacitorHttp.get({
+				url: "https://eporcha.tech/",
+				headers: {
+					...NATIVE_PORTAL_HEADERS,
+					Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+					...this.cookieJar.size > 0 ? { Cookie: Array.from(this.cookieJar.entries()).map(([k, v]) => `${k}=${v}`).join("; ") } : {}
+				},
+				connectTimeout: 2e4,
+				readTimeout: 2e4
+			});
+			if (res?.headers) this.captureCookiesFromHeaders(res.headers);
+		} catch {}
+	}
+	async sleepBackoff(attempt) {
+		if (typeof process !== "undefined" && {}.VITEST) return;
+		const ms = Math.min(2500, 400 * Math.pow(2, attempt));
+		await new Promise((resolve) => setTimeout(resolve, ms));
+	}
+	buildMouzaCacheKeys(upazilaId, districtBbsCode, upazilaBbsCode) {
+		const keys = [`id:${upazilaId.toLowerCase()}`];
+		if (districtBbsCode && upazilaBbsCode) keys.unshift(`bbs:${padBbsCode(districtBbsCode)}:${padBbsCode(upazilaBbsCode)}`);
+		return keys;
+	}
+	saveCachedMouzas(entry) {
+		if (typeof localStorage === "undefined" || !entry.mouzas.length) return;
+		try {
+			const raw = localStorage.getItem(MOUZA_CACHE_STORAGE_KEY);
+			const store = raw ? JSON.parse(raw) : {};
+			const keys = this.buildMouzaCacheKeys(entry.upazilaId, entry.districtBbsCode, entry.bbsCode);
+			for (const k of keys) store[k] = entry;
+			const allKeys = Object.keys(store);
+			if (allKeys.length > 120) {
+				const sorted = allKeys.sort((a, b) => Date.parse(store[a]?.retrievedAt || "0") - Date.parse(store[b]?.retrievedAt || "0"));
+				for (const oldKey of sorted.slice(0, allKeys.length - 120)) delete store[oldKey];
+			}
+			localStorage.setItem(MOUZA_CACHE_STORAGE_KEY, JSON.stringify(store));
+		} catch {}
+	}
+	readCachedMouzas(upazilaId, districtBbsCode, upazilaBbsCode) {
+		if (typeof localStorage === "undefined") return null;
+		try {
+			const raw = localStorage.getItem(MOUZA_CACHE_STORAGE_KEY);
+			if (!raw) return null;
+			const store = JSON.parse(raw);
+			const keys = this.buildMouzaCacheKeys(upazilaId, districtBbsCode, upazilaBbsCode);
+			for (const k of keys) {
+				const hit = store?.[k];
+				if (hit && Array.isArray(hit.mouzas) && hit.mouzas.length > 0) return hit;
+			}
+		} catch {}
+		return null;
+	}
 	/**
 	* Executes a GET request for JSON against https://eporcha.tech.
-	* - Inside Capacitor Android/iOS APK: calls CapacitorHttp.get() directly to avoid hitting
-	*   https://localhost/api/eporcha-proxy (which does not exist in the packaged APK and serves index.html).
+	* - Inside Capacitor Android/iOS APK: uses CapacitorHttp.get() with mobile Chrome headers,
+	*   in-memory CookieJar, 20s timeouts, portal session handshake, and exponential backoff retry.
 	* - In Web browser / Express relay / tests: calls `/api/eporcha-proxy?url=...`.
 	* Captures raw response body, headers, and status code on every failure or malformed JSON response.
 	*/
 	async fetchPortalJson(targetPortalUrl) {
 		if (isNativeCapacitorRuntime()) {
-			let nativeRes;
-			try {
-				nativeRes = await CapacitorHttp.get({
-					url: targetPortalUrl,
-					headers: NATIVE_PORTAL_HEADERS,
-					connectTimeout: 1e4,
-					readTimeout: 1e4
-				});
-			} catch (err) {
-				const errorMessage = err instanceof Error ? err.message : String(err);
-				const debugEntry = this.createDebugEntry({
-					transport: "CAPACITOR_NATIVE_HTTP",
-					targetUrl: targetPortalUrl,
-					requestUrl: targetPortalUrl,
-					httpStatus: 0,
-					headers: {},
-					rawBody: "",
-					errorMessage
-				});
-				this.emitDebugEntry(debugEntry);
-				throw new GeoDiscoveryFetchError(errorMessage, debugEntry);
+			const maxAttempts = 2;
+			let lastFetchError = null;
+			let handshakeAttempted = false;
+			for (let attempt = 0; attempt < maxAttempts; attempt++) {
+				let nativeRes;
+				try {
+					nativeRes = await CapacitorHttp.get({
+						url: targetPortalUrl,
+						headers: this.buildNativeRequestHeaders(),
+						connectTimeout: 2e4,
+						readTimeout: 2e4
+					});
+				} catch (err) {
+					const errorMessage = err instanceof Error ? err.message : String(err);
+					const debugEntry = this.createDebugEntry({
+						transport: "CAPACITOR_NATIVE_HTTP",
+						targetUrl: targetPortalUrl,
+						requestUrl: targetPortalUrl,
+						httpStatus: 0,
+						headers: {},
+						rawBody: "",
+						errorMessage
+					});
+					lastFetchError = new GeoDiscoveryFetchError(errorMessage, debugEntry);
+					if (attempt + 1 < maxAttempts) {
+						await this.sleepBackoff(attempt);
+						continue;
+					}
+					this.emitDebugEntry(debugEntry);
+					throw lastFetchError;
+				}
+				if (!nativeRes) {
+					if (lastFetchError) {
+						this.emitDebugEntry(lastFetchError.debugEntry);
+						throw lastFetchError;
+					}
+					const missingErr = new GeoDiscoveryFetchError("Empty native HTTP response object", this.createDebugEntry({
+						transport: "CAPACITOR_NATIVE_HTTP",
+						targetUrl: targetPortalUrl,
+						requestUrl: targetPortalUrl,
+						httpStatus: null,
+						headers: {},
+						rawBody: "",
+						errorMessage: "Empty native HTTP response object"
+					}));
+					this.emitDebugEntry(missingErr.debugEntry);
+					throw missingErr;
+				}
+				const headers = nativeRes.headers || {};
+				this.captureCookiesFromHeaders(headers);
+				const rawBody = this.formatRawBodySnippet(nativeRes.data);
+				if (nativeRes.status < 200 || nativeRes.status >= 300) {
+					const msg = `Upstream HTTP ${nativeRes.status} while querying portal`;
+					const debugEntry = this.createDebugEntry({
+						transport: "CAPACITOR_NATIVE_HTTP",
+						targetUrl: targetPortalUrl,
+						requestUrl: targetPortalUrl,
+						finalUrl: nativeRes.url,
+						httpStatus: nativeRes.status,
+						headers,
+						rawBody,
+						errorMessage: msg
+					});
+					lastFetchError = new GeoDiscoveryFetchError(msg, debugEntry);
+					if ((nativeRes.status === 401 || nativeRes.status === 403 || nativeRes.status === 419 || nativeRes.status === 429 || nativeRes.status >= 500) && attempt + 1 < maxAttempts) {
+						if (!handshakeAttempted && (nativeRes.status === 401 || nativeRes.status === 403 || nativeRes.status === 419)) {
+							handshakeAttempted = true;
+							await this.runPortalSessionHandshake();
+						}
+						await this.sleepBackoff(attempt);
+						continue;
+					}
+					this.emitDebugEntry(debugEntry);
+					throw lastFetchError;
+				}
+				try {
+					return this.parseJsonValue(nativeRes.data);
+				} catch (err) {
+					const msg = err instanceof Error ? err.message : String(err);
+					const debugEntry = this.createDebugEntry({
+						transport: "CAPACITOR_NATIVE_HTTP",
+						targetUrl: targetPortalUrl,
+						requestUrl: targetPortalUrl,
+						finalUrl: nativeRes.url,
+						httpStatus: nativeRes.status,
+						headers,
+						rawBody,
+						errorMessage: msg
+					});
+					lastFetchError = new GeoDiscoveryFetchError(msg, debugEntry);
+					if (/html/i.test(msg) && !handshakeAttempted && attempt + 1 < maxAttempts) {
+						handshakeAttempted = true;
+						await this.runPortalSessionHandshake();
+						await this.sleepBackoff(attempt);
+						continue;
+					}
+					this.emitDebugEntry(debugEntry);
+					throw lastFetchError;
+				}
 			}
-			const rawBody = this.formatRawBodySnippet(nativeRes?.data);
-			const headers = nativeRes?.headers || {};
-			if (!nativeRes || nativeRes.status < 200 || nativeRes.status >= 300) {
-				const msg = `Upstream HTTP ${nativeRes?.status ?? "unknown"} while querying portal`;
-				const debugEntry = this.createDebugEntry({
-					transport: "CAPACITOR_NATIVE_HTTP",
-					targetUrl: targetPortalUrl,
-					requestUrl: targetPortalUrl,
-					finalUrl: nativeRes?.url,
-					httpStatus: nativeRes?.status ?? null,
-					headers,
-					rawBody,
-					errorMessage: msg
-				});
-				this.emitDebugEntry(debugEntry);
-				throw new GeoDiscoveryFetchError(msg, debugEntry);
-			}
-			try {
-				return this.parseJsonValue(nativeRes.data);
-			} catch (err) {
-				const msg = err instanceof Error ? err.message : String(err);
-				const debugEntry = this.createDebugEntry({
-					transport: "CAPACITOR_NATIVE_HTTP",
-					targetUrl: targetPortalUrl,
-					requestUrl: targetPortalUrl,
-					finalUrl: nativeRes.url,
-					httpStatus: nativeRes.status,
-					headers,
-					rawBody,
-					errorMessage: msg
-				});
-				this.emitDebugEntry(debugEntry);
-				throw new GeoDiscoveryFetchError(msg, debugEntry);
+			if (lastFetchError) {
+				this.emitDebugEntry(lastFetchError.debugEntry);
+				throw lastFetchError;
 			}
 		}
 		const proxyUrl = `/api/eporcha-proxy?url=${encodeURIComponent(targetPortalUrl)}`;
@@ -65033,35 +65182,45 @@ var GeoDiscoveryService = class {
 	findUpazilaBbs(upazilaId, districtId) {
 		const cleanUpzRaw = upazilaId.replace(/^upz-/, "").trim();
 		const cleanUpz = normalizeLookupKey(cleanUpzRaw);
-		if (!cleanUpz) return null;
+		const cleanUpzBn = normalizeBengaliLookupKey(cleanUpzRaw);
+		if (!cleanUpz && !cleanUpzBn) return null;
 		if (districtId && districtId.trim() !== "") {
-			const cached = this.liveUpazilaBbsCache.get(`${districtId}::${upazilaId}`);
+			const cached = this.liveUpazilaBbsCache.get(`${districtId}::${upazilaId}`) || (cleanUpz ? this.liveUpazilaBbsCache.get(`${districtId}::norm:${cleanUpz}`) : void 0) || (normalizeBbsNumber(cleanUpzRaw) ? this.liveUpazilaBbsCache.get(`${districtId}::bbs:${normalizeBbsNumber(cleanUpzRaw)}`) : void 0);
 			if (cached) return cached;
 		}
 		const upzList = bangladeshUpazilasData_default;
 		if (districtId !== void 0 && districtId !== null && districtId.trim() !== "") {
 			const cleanDistRaw = districtId.replace(/^dist-/, "").trim();
 			const cleanDist = normalizeLookupKey(cleanDistRaw);
+			const normDistNum = normalizeBbsNumber(cleanDistRaw);
 			let distCode = null;
 			for (const div of BANGLADESH_NATIONWIDE_HIERARCHY) {
-				const matchDist = div.districts.find((d) => d.id === districtId || normalizeLookupKey(d.code) === cleanDist || normalizeLookupKey(d.eporchaSlug) === cleanDist || normalizeLookupKey(d.nameEn) === cleanDist);
+				const matchDist = div.districts.find((d) => d.id === districtId || normalizeLookupKey(d.code) === cleanDist || normDistNum !== "" && normalizeBbsNumber(d.code) === normDistNum || normalizeLookupKey(d.eporchaSlug) === cleanDist || normalizeLookupKey(d.nameEn) === cleanDist);
 				if (matchDist) {
 					distCode = matchDist.code;
 					break;
 				}
 			}
-			if (!distCode && /^\d{1,3}$/.test(cleanDistRaw)) distCode = cleanDistRaw.padStart(2, "0");
+			if (!distCode && /^\d{1,3}$/.test(cleanDistRaw)) distCode = padBbsCode(cleanDistRaw);
 			if (!distCode) return null;
-			const paddedDist = String(distCode).padStart(2, "0");
-			const distMatches = upzList.filter((u) => String(u.DISTRICT_BBS_CODE).trim().padStart(2, "0") === paddedDist);
-			const exactWithinDist = distMatches.find((u) => normalizeLookupKey(u.NAME_EN) === cleanUpz || String(u.BBS_CODE).trim() === cleanUpzRaw);
+			const paddedDist = padBbsCode(distCode);
+			const distMatches = upzList.filter((u) => padBbsCode(u.DISTRICT_BBS_CODE) === paddedDist);
+			const cleanUpzNum = normalizeBbsNumber(cleanUpzRaw);
+			const exactWithinDist = distMatches.find((u) => cleanUpz !== "" && normalizeLookupKey(u.NAME_EN) === cleanUpz || cleanUpzBn !== "" && normalizeBengaliLookupKey(u.NAME) === cleanUpzBn || String(u.BBS_CODE).trim() === cleanUpzRaw || cleanUpzNum !== "" && (normalizeBbsNumber(u.BBS_CODE) === cleanUpzNum || String(u.ID) === cleanUpzNum));
 			if (exactWithinDist) return exactWithinDist;
-			const romanizedKey = cleanUpz.replace(/chh/g, "ch");
-			const romanizedWithinDist = distMatches.filter((u) => normalizeLookupKey(u.NAME_EN).replace(/chh/g, "ch") === romanizedKey);
-			if (romanizedWithinDist.length === 1) return romanizedWithinDist[0];
+			if (cleanUpz !== "") {
+				const romanizedKey = cleanUpz.replace(/chh/g, "ch");
+				const romanizedWithinDist = distMatches.filter((u) => normalizeLookupKey(u.NAME_EN).replace(/chh/g, "ch") === romanizedKey);
+				if (romanizedWithinDist.length === 1) return romanizedWithinDist[0];
+			}
+			if (cleanUpzBn !== "") {
+				const cleanBnStripped = normalizeBengaliLookupKey(cleanUpzRaw, true);
+				const bnMatches = distMatches.filter((u) => normalizeBengaliLookupKey(u.NAME, true) === cleanBnStripped);
+				if (bnMatches.length === 1) return bnMatches[0];
+			}
 			return null;
 		}
-		const exactMatches = upzList.filter((u) => normalizeLookupKey(u.NAME_EN) === cleanUpz);
+		const exactMatches = upzList.filter((u) => cleanUpz !== "" && normalizeLookupKey(u.NAME_EN) === cleanUpz || cleanUpzBn !== "" && normalizeBengaliLookupKey(u.NAME) === cleanUpzBn);
 		if (exactMatches.length === 1) return exactMatches[0];
 		return null;
 	}
@@ -65247,9 +65406,9 @@ var GeoDiscoveryService = class {
 			ID: 0,
 			NAME: cleanId,
 			NAME_EN: cleanId,
-			BBS_CODE: bbsHint.bbsCode,
+			BBS_CODE: padBbsCode(bbsHint.bbsCode),
 			DIVISION_BBS_CODE: "",
-			DISTRICT_BBS_CODE: bbsHint.districtBbsCode,
+			DISTRICT_BBS_CODE: padBbsCode(bbsHint.districtBbsCode),
 			DISTRICT_NAME: districtId || "",
 			DISTRICT_NAME_EN: districtId || ""
 		} : null);
@@ -65263,9 +65422,12 @@ var GeoDiscoveryService = class {
 			sourceStatus: "NOT_FOUND",
 			isLive: false,
 			retrievedAt,
+			httpStatus: null,
 			errorMessage: `Upazila '${upazilaId}' does not match parent district '${districtId}'.`
 		};
-		const targetPortalUrl = bbsMatch ? `${this.baseUrl}/dlrms/mouzas/jl-numbers?DISTRICT_BBS_CODE=${bbsMatch.DISTRICT_BBS_CODE}&UPAZILA_BBS_CODE=${bbsMatch.BBS_CODE}` : `${this.baseUrl}/get-mouzas?upazila_id=${encodeURIComponent(cleanId)}`;
+		const paddedDistBbs = bbsMatch ? padBbsCode(bbsMatch.DISTRICT_BBS_CODE) : void 0;
+		const paddedUpzBbs = bbsMatch ? padBbsCode(bbsMatch.BBS_CODE) : void 0;
+		const targetPortalUrl = paddedDistBbs && paddedUpzBbs ? `${this.baseUrl}/dlrms/mouzas/jl-numbers?DISTRICT_BBS_CODE=${paddedDistBbs}&UPAZILA_BBS_CODE=${paddedUpzBbs}` : `${this.baseUrl}/get-mouzas?upazila_id=${encodeURIComponent(cleanId)}`;
 		let lastError;
 		let lastDebugDiagnostic;
 		try {
@@ -65316,6 +65478,15 @@ var GeoDiscoveryService = class {
 					try {
 						Promise.resolve(geoDb.saveMouzas(mouzas, upazilaId)).catch(() => {});
 					} catch {}
+					this.saveCachedMouzas({
+						upazilaId,
+						upazilaNameEn: bbsMatch?.NAME_EN || cleanId,
+						upazilaNameBn: bbsMatch?.NAME || cleanId,
+						bbsCode: paddedUpzBbs,
+						districtBbsCode: paddedDistBbs,
+						retrievedAt,
+						mouzas
+					});
 					return {
 						upazilaId,
 						upazilaNameEn: bbsMatch?.NAME_EN || cleanId,
@@ -65325,7 +65496,10 @@ var GeoDiscoveryService = class {
 						mouzas,
 						sourceStatus: "LIVE_SOURCE",
 						isLive: true,
-						retrievedAt
+						retrievedAt,
+						bbsCode: paddedUpzBbs,
+						districtBbsCode: paddedDistBbs,
+						httpStatus: 200
 					};
 				}
 			}
@@ -65346,6 +65520,26 @@ var GeoDiscoveryService = class {
 			sourceStatus: "LOCAL_DATASET",
 			isLive: false,
 			retrievedAt,
+			bbsCode: paddedUpzBbs,
+			districtBbsCode: paddedDistBbs,
+			httpStatus: lastDebugDiagnostic?.httpStatus ?? null,
+			errorMessage: lastError,
+			debugDiagnostic: lastDebugDiagnostic
+		};
+		const cachedHit = this.readCachedMouzas(upazilaId, paddedDistBbs, paddedUpzBbs);
+		if (cachedHit && cachedHit.mouzas.length > 0) return {
+			upazilaId,
+			upazilaNameEn: cachedHit.upazilaNameEn || bbsMatch?.NAME_EN || cleanId,
+			upazilaNameBn: cachedHit.upazilaNameBn || bbsMatch?.NAME || cleanId,
+			totalFound: cachedHit.mouzas.length,
+			portalUrl: targetPortalUrl,
+			mouzas: [...cachedHit.mouzas],
+			sourceStatus: "CACHED",
+			isLive: false,
+			retrievedAt: cachedHit.retrievedAt,
+			bbsCode: paddedUpzBbs,
+			districtBbsCode: paddedDistBbs,
+			httpStatus: lastDebugDiagnostic?.httpStatus ?? null,
 			errorMessage: lastError,
 			debugDiagnostic: lastDebugDiagnostic
 		};
@@ -65359,6 +65553,9 @@ var GeoDiscoveryService = class {
 			sourceStatus: lastError ? "FAILED" : "NOT_FOUND",
 			isLive: false,
 			retrievedAt,
+			bbsCode: paddedUpzBbs,
+			districtBbsCode: paddedDistBbs,
+			httpStatus: lastDebugDiagnostic?.httpStatus ?? null,
 			errorMessage: lastError || `No Mouzas found for ${cleanId}`,
 			debugDiagnostic: lastDebugDiagnostic
 		};
@@ -65512,6 +65709,14 @@ function useCascadingGeo() {
 	const [discoveryStatus, setDiscoveryStatus] = (0, import_react.useState)(initialMouzas.length > 0 ? `Loaded ${initialMouzas.length} Mouzas for ${initialUpazila?.nameEn || "Nabinagar"} (Local Dataset).` : null);
 	const [geoSourceStatus, setGeoSourceStatus] = (0, import_react.useState)(initialMouzas.length > 0 ? "LOCAL_DATASET" : null);
 	const [discoveryError, setDiscoveryError] = (0, import_react.useState)(null);
+	const [mouzaLoadState, setMouzaLoadState] = (0, import_react.useState)(() => initialMouzas.length > 0 && initialUpazila ? {
+		status: "SUCCESS",
+		items: initialMouzas,
+		source: "LOCAL_DATASET",
+		upazilaId: initialUpazila.id,
+		endpointOrAssetPath: "bundled://bangladeshNationwideHierarchy#nabinagar-176",
+		retrievedAt: (/* @__PURE__ */ new Date()).toISOString()
+	} : { status: "IDLE" });
 	const [debugLogs, setDebugLogs] = (0, import_react.useState)([]);
 	const [isDebugOverlayOpen, setIsDebugOverlayOpen] = (0, import_react.useState)(false);
 	const upazilaRequestSeqRef = (0, import_react.useRef)(0);
@@ -65593,6 +65798,7 @@ function useCascadingGeo() {
 			setDiscoveryStatus(null);
 			setGeoSourceStatus(null);
 			setDiscoveryError(null);
+			setMouzaLoadState({ status: "IDLE" });
 			return;
 		}
 		const effectiveDistrictId = overrideDistrictId !== void 0 ? overrideDistrictId : selectedDistrictId;
@@ -65615,6 +65821,16 @@ function useCascadingGeo() {
 			setSelectedMouzaIds(allMouzaIds);
 			setGeoSourceStatus("LOCAL_DATASET");
 			setDiscoveryError(null);
+			setMouzaLoadState({
+				status: "SUCCESS",
+				items: fullMouzaList,
+				source: "LOCAL_DATASET",
+				upazilaId: upzId,
+				upazilaBbs: authUpz.bbsCode,
+				districtBbs: authUpz.districtBbsCode,
+				endpointOrAssetPath: "bundled://bangladeshNationwideHierarchy",
+				retrievedAt: (/* @__PURE__ */ new Date()).toISOString()
+			});
 			setDiscoveryStatus(`${upzPrefix}Loaded ${fullMouzaList.length} Mouzas for ${upzName} (Local Dataset). Selected ${allMouzaIds.length} Mouzas (100%).`);
 			setIsDiscovering(false);
 			return;
@@ -65622,6 +65838,11 @@ function useCascadingGeo() {
 		const requestSeq = ++upazilaRequestSeqRef.current;
 		setIsDiscovering(true);
 		setDiscoveryError(null);
+		setMouzaLoadState({
+			status: "LOADING",
+			upazilaId: upzId,
+			districtId: effectiveDistrictId
+		});
 		setDiscoveryStatus(`${upzPrefix}Querying eporcha.tech API for Mouzas in ${upzName}...`);
 		try {
 			const summary = await geoDiscovery.queryMouzasFromPortalUrl(upzId, effectiveDistrictId, authUpz?.bbsCode && authUpz?.districtBbsCode ? {
@@ -65635,9 +65856,28 @@ function useCascadingGeo() {
 			setGeoSourceStatus(summary.sourceStatus);
 			setDiscoveryError(summary.errorMessage || null);
 			if (summary.debugDiagnostic) appendDebugLog(summary.debugDiagnostic);
+			if (summary.sourceStatus === "FAILED" || summary.totalFound === 0) setMouzaLoadState({
+				status: "ERROR",
+				upazilaId: upzId,
+				upazilaBbs: summary.bbsCode || authUpz?.bbsCode,
+				districtBbs: summary.districtBbsCode || authUpz?.districtBbsCode,
+				httpCode: summary.httpStatus ?? summary.debugDiagnostic?.httpStatus ?? null,
+				endpointOrAssetPath: summary.portalUrl || "eporcha.tech/api/dlrms/mouzas/jl-numbers",
+				rawMessage: summary.errorMessage || `No Mouza records found for ${upzName}.`
+			});
+			else setMouzaLoadState({
+				status: "SUCCESS",
+				items: fullMouzaList,
+				source: summary.sourceStatus,
+				upazilaId: upzId,
+				upazilaBbs: summary.bbsCode || authUpz?.bbsCode,
+				districtBbs: summary.districtBbsCode || authUpz?.districtBbsCode,
+				endpointOrAssetPath: summary.portalUrl,
+				retrievedAt: summary.retrievedAt
+			});
 			if (summary.sourceStatus === "FAILED") setDiscoveryStatus(`${upzPrefix}Discovery failed for ${upzName}: ${summary.errorMessage || "Unable to query upstream source."}`);
 			else if (summary.totalFound > 0) {
-				const sourceLabel = summary.isLive ? "Live Portal Source" : "Local Dataset";
+				const sourceLabel = summary.sourceStatus === "CACHED" ? "Offline Cache" : summary.isLive ? "Live Portal Source" : "Local Dataset";
 				setDiscoveryStatus(`${upzPrefix}Found ${summary.totalFound} Mouzas for ${summary.upazilaNameEn || upzName} (${sourceLabel}). Selected ${allMouzaIds.length} Mouzas (100%).`);
 			} else setDiscoveryStatus(`${upzPrefix}No Mouza records found for ${upzName}.`);
 		} catch (err) {
@@ -65646,6 +65886,15 @@ function useCascadingGeo() {
 			console.error("Mouza URL Discovery Failed:", err);
 			setGeoSourceStatus("FAILED");
 			setDiscoveryError(msg);
+			setMouzaLoadState({
+				status: "ERROR",
+				upazilaId: upzId,
+				upazilaBbs: authUpz?.bbsCode,
+				districtBbs: authUpz?.districtBbsCode,
+				httpCode: null,
+				endpointOrAssetPath: "eporcha.tech/api/dlrms/mouzas/jl-numbers",
+				rawMessage: msg
+			});
 			setDiscoveryStatus(`Failed to fetch Mouzas for ${upzName}: ${msg}`);
 		} finally {
 			if (requestSeq === upazilaRequestSeqRef.current) setIsDiscovering(false);
@@ -65882,6 +66131,7 @@ function useCascadingGeo() {
 		discoveryStatus,
 		geoSourceStatus,
 		discoveryError,
+		mouzaLoadState,
 		debugLogs,
 		isDebugOverlayOpen,
 		setIsDebugOverlayOpen,
@@ -66086,8 +66336,9 @@ var CascadingDropdown = ({ label, options, selectedId, onIdSelected, isEnabled, 
 	});
 };
 var NationwideAreaSelection = ({ geo }) => {
-	const isFailureOrEmpty = geo.geoSourceStatus === "FAILED" || geo.geoSourceStatus === "NOT_FOUND" || Boolean(geo.discoveryStatus?.includes("No") || geo.discoveryStatus?.includes("Failed"));
-	const sourceBadgeLabel = geo.geoSourceStatus === "LIVE_SOURCE" ? "Live Portal Source" : geo.geoSourceStatus === "LOCAL_DATASET" ? "Local Dataset" : geo.geoSourceStatus === "FAILED" ? "Discovery Failed" : geo.geoSourceStatus === "NOT_FOUND" ? "Not Found" : "Ready";
+	const [isDebugInfoExpanded, setIsDebugInfoExpanded] = (0, import_react.useState)(false);
+	const isFailureOrEmpty = geo.geoSourceStatus === "FAILED" || geo.geoSourceStatus === "NOT_FOUND" || geo.mouzaLoadState.status === "ERROR" || Boolean(geo.discoveryStatus?.includes("No") || geo.discoveryStatus?.includes("Failed"));
+	const sourceBadgeLabel = geo.geoSourceStatus === "LIVE_SOURCE" ? "Live Portal Source" : geo.geoSourceStatus === "LOCAL_DATASET" ? "Local Dataset" : geo.geoSourceStatus === "CACHED" ? "Offline Cache" : geo.geoSourceStatus === "FAILED" ? "Discovery Failed" : geo.geoSourceStatus === "NOT_FOUND" ? "Not Found" : "Ready";
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		className: "p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-5",
 		children: [
@@ -66114,7 +66365,7 @@ var NationwideAreaSelection = ({ geo }) => {
 						className: "flex items-center gap-2 px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/20 text-[10px] text-emerald-400 font-medium",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, { className: "w-3 h-3 animate-spin" }), "Querying Portal"]
 					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						className: `px-2.5 py-1 rounded border text-[10px] font-semibold ${geo.geoSourceStatus === "LIVE_SOURCE" ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300" : geo.geoSourceStatus === "FAILED" || geo.geoSourceStatus === "NOT_FOUND" ? "bg-amber-500/10 border-amber-500/30 text-amber-300" : "bg-slate-800 border-slate-700 text-slate-300"}`,
+						className: `px-2.5 py-1 rounded border text-[10px] font-semibold ${geo.geoSourceStatus === "LIVE_SOURCE" ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300" : geo.geoSourceStatus === "CACHED" ? "bg-cyan-500/10 border-cyan-500/30 text-cyan-300" : geo.geoSourceStatus === "FAILED" || geo.geoSourceStatus === "NOT_FOUND" ? "bg-amber-500/10 border-amber-500/30 text-amber-300" : "bg-slate-800 border-slate-700 text-slate-300"}`,
 						children: sourceBadgeLabel
 					})]
 				})]
@@ -66150,26 +66401,84 @@ var NationwideAreaSelection = ({ geo }) => {
 			geo.discoveryStatus && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: `p-3 rounded-lg border flex items-start gap-3 ${isFailureOrEmpty ? "bg-amber-500/10 border-amber-500/20 text-amber-200" : geo.isDiscovering ? "bg-emerald-950/40 border-emerald-500/30 text-emerald-300" : "bg-slate-950 border-slate-800 text-slate-200"}`,
 				children: [geo.isDiscovering ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, { className: "w-4 h-4 mt-0.5 shrink-0 animate-spin text-emerald-400" }) : isFailureOrEmpty ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleAlert, { className: "w-4 h-4 mt-0.5 shrink-0 text-amber-400" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-4 h-4 mt-0.5 shrink-0 text-emerald-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "flex-1",
+					className: "flex-1 min-w-0",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 						className: "text-xs font-medium",
 						children: geo.discoveryStatus
-					}), isFailureOrEmpty && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "mt-2 flex flex-wrap items-center gap-3",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							type: "button",
-							onClick: geo.retryDiscovery,
-							className: "text-[10px] font-bold text-amber-400 flex items-center gap-1 hover:underline",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-3 h-3" }), " Retry Discovery"]
-						}), geo.debugLogs.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							type: "button",
-							onClick: () => geo.setIsDebugOverlayOpen(true),
-							className: "text-[10px] font-bold text-rose-300 flex items-center gap-1 hover:underline",
+					}), (isFailureOrEmpty || geo.discoveryError) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "mt-2 space-y-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center gap-3",
 							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Bug, { className: "w-3 h-3" }),
-								" Open Debug Log (",
-								geo.debugLogs.length,
-								")"
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: geo.retryDiscovery,
+									className: "text-[10px] font-bold text-amber-400 flex items-center gap-1 hover:underline",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-3 h-3" }), " Retry"]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: () => setIsDebugInfoExpanded((prev) => !prev),
+									className: "px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-semibold text-slate-200 hover:border-amber-500/40 flex items-center gap-1",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Bug, { className: "w-3 h-3 text-amber-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isDebugInfoExpanded ? "Hide Debug Info" : "Debug Info" })]
+								}),
+								geo.debugLogs.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: () => geo.setIsDebugOverlayOpen(true),
+									className: "text-[10px] font-bold text-rose-300 flex items-center gap-1 hover:underline",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Bug, { className: "w-3 h-3" }),
+										" Raw Response Log (",
+										geo.debugLogs.length,
+										")"
+									]
+								})
+							]
+						}), isDebugInfoExpanded && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[10px] font-mono text-slate-300 space-y-1 break-all",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-slate-500",
+										children: "State: "
+									}),
+									geo.mouzaLoadState.status,
+									" (",
+									geo.geoSourceStatus || "NONE",
+									")"
+								] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-slate-500",
+										children: "Upazila ID: "
+									}),
+									geo.selectedUpazilaId || "none",
+									geo.mouzaLoadState.status === "ERROR" || geo.mouzaLoadState.status === "SUCCESS" ? ` · BBS: ${geo.mouzaLoadState.districtBbs || "?"}/${geo.mouzaLoadState.upazilaBbs || "?"}` : ""
+								] }),
+								geo.mouzaLoadState.status === "ERROR" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-slate-500",
+										children: "HTTP Status: "
+									}), geo.mouzaLoadState.httpCode ?? "N/A (Network/Local)"] }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-slate-500",
+										children: "Endpoint/Path: "
+									}), geo.mouzaLoadState.endpointOrAssetPath] }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "text-amber-300",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-slate-500",
+											children: "Detail: "
+										}), geo.mouzaLoadState.rawMessage]
+									})
+								] }),
+								geo.discoveryError && geo.mouzaLoadState.status !== "ERROR" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "text-amber-300",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-slate-500",
+										children: "Warning: "
+									}), geo.discoveryError]
+								})
 							]
 						})]
 					})]

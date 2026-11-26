@@ -764,4 +764,135 @@ describe('Phase 4-7: Nationwide Geographic Discovery & Batching', () => {
       }
     }
   });
+
+  it('Scenario 19: Normalizes leading-zero BBS codes (4 vs 04) and Bengali names, and retries native 403 via portal CookieJar handshake', async () => {
+    // 1. Leading-zero numeric BBS lookup ("4" -> "04" Banchharampur) & Bengali name ("কসবা" -> "63")
+    const leadingZeroBbs = geoDiscovery.findUpazilaBbs('4', 'dist-brahmanbaria');
+    expect(leadingZeroBbs).not.toBeNull();
+    expect(leadingZeroBbs?.BBS_CODE).toBe('04');
+    expect(leadingZeroBbs?.DISTRICT_BBS_CODE).toBe('12');
+
+    const bengaliMatch = geoDiscovery.findUpazilaBbs('কসবা', '12');
+    expect(bengaliMatch).not.toBeNull();
+    expect(bengaliMatch?.BBS_CODE).toBe('63');
+
+    // 2. Native CapacitorHttp 403 -> Handshake sets session cookie -> Retry includes Cookie header & succeeds
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+    try {
+      vi.mocked(CapacitorHttp.get)
+        .mockResolvedValueOnce({
+          status: 403,
+          headers: { 'content-type': 'text/html' },
+          url: 'https://eporcha.tech/api/dlrms/mouzas/jl-numbers?DISTRICT_BBS_CODE=12&UPAZILA_BBS_CODE=04',
+          data: '<html>Session Required</html>',
+        })
+        .mockResolvedValueOnce({
+          status: 200,
+          headers: {
+            'set-cookie': 'eporcha_session=abc123; Path=/; HttpOnly, XSRF-TOKEN=tok999; Path=/',
+          },
+          url: 'https://eporcha.tech/',
+          data: '<html>Portal Home</html>',
+        })
+        .mockResolvedValueOnce({
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          url: 'https://eporcha.tech/api/dlrms/mouzas/jl-numbers?DISTRICT_BBS_CODE=12&UPAZILA_BBS_CODE=04',
+          data: {
+            success: true,
+            data: [{ ID: 501, MOUZA_NAME: 'বাঞ্ছারামপুর', JL_NUMBER: '12' }],
+          },
+        });
+
+      const summary = await geoDiscovery.queryMouzasFromPortalUrl('upz-4', 'dist-brahmanbaria');
+      expect(summary.isLive).toBe(true);
+      expect(summary.sourceStatus).toBe('LIVE_SOURCE');
+      expect(summary.portalUrl).toContain('DISTRICT_BBS_CODE=12&UPAZILA_BBS_CODE=04');
+      expect(summary.totalFound).toBe(1);
+      expect(summary.mouzas[0].nameBn).toBe('বাঞ্ছারামপুর');
+
+      // Verify 3rd call (retry) carried Cookie header from handshake
+      const retryCallArgs = vi.mocked(CapacitorHttp.get).mock.calls[2][0];
+      expect(retryCallArgs.connectTimeout).toBe(20000);
+      expect(retryCallArgs.readTimeout).toBe(20000);
+      expect(retryCallArgs.headers?.Cookie).toContain('eporcha_session=abc123');
+      expect(retryCallArgs.headers?.Cookie).toContain('XSRF-TOKEN=tok999');
+    } finally {
+      vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+    }
+  });
+
+  it('Scenario 20: Falls back to persistent CACHED Mouzas when live portal fails after a prior successful retrieval', async () => {
+    const storageMap = new Map<string, string>();
+    const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => storageMap.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storageMap.set(k, v);
+        },
+        removeItem: (k: string) => {
+          storageMap.delete(k);
+        },
+        clear: () => {
+          storageMap.clear();
+        },
+      },
+    });
+
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+    try {
+      // 1. Live fetch populates persistent cache
+      vi.mocked(CapacitorHttp.get).mockResolvedValueOnce({
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        url: 'https://eporcha.tech/api/dlrms/mouzas/jl-numbers?DISTRICT_BBS_CODE=19&UPAZILA_BBS_CODE=81',
+        data: {
+          success: true,
+          data: [
+            { ID: 329333, MOUZA_NAME: 'ভাঙ্গানগর', JL_NUMBER: '1' },
+            { ID: 329361, MOUZA_NAME: 'চন্দনাইল', JL_NUMBER: '2' },
+          ],
+        },
+      });
+
+      const liveRes = await geoDiscovery.queryMouzasFromPortalUrl('upz-muradnagar', 'dist-cumilla');
+      expect(liveRes.sourceStatus).toBe('LIVE_SOURCE');
+      expect(liveRes.totalFound).toBe(2);
+
+      // 2. Subsequent offline / HTTP 503 failure falls back to CACHED Mouzas without losing diagnostics
+      vi.mocked(CapacitorHttp.get)
+        .mockResolvedValueOnce({
+          status: 503,
+          headers: { 'content-type': 'text/html' },
+          url: 'https://eporcha.tech/api/dlrms/mouzas/jl-numbers?DISTRICT_BBS_CODE=19&UPAZILA_BBS_CODE=81',
+          data: 'Service Unavailable',
+        })
+        .mockResolvedValueOnce({
+          status: 503,
+          headers: { 'content-type': 'text/html' },
+          url: 'https://eporcha.tech/api/dlrms/mouzas/jl-numbers?DISTRICT_BBS_CODE=19&UPAZILA_BBS_CODE=81',
+          data: 'Service Unavailable',
+        });
+
+      const cachedRes = await geoDiscovery.queryMouzasFromPortalUrl('upz-muradnagar', 'dist-cumilla');
+      expect(cachedRes.isLive).toBe(false);
+      expect(cachedRes.sourceStatus).toBe('CACHED');
+      expect(cachedRes.totalFound).toBe(2);
+      expect(cachedRes.mouzas[0].nameBn).toBe('ভাঙ্গানগর');
+      expect(cachedRes.httpStatus).toBe(503);
+      expect(cachedRes.errorMessage).toMatch(/503/);
+    } finally {
+      vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+      if (prevStorage === undefined) {
+        delete (globalThis as { localStorage?: Storage }).localStorage;
+      } else {
+        Object.defineProperty(globalThis, 'localStorage', {
+          configurable: true,
+          value: prevStorage,
+        });
+      }
+    }
+  });
 });

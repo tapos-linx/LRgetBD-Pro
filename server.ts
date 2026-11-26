@@ -166,7 +166,7 @@ async function startServer() {
 
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
+      const timeout = setTimeout(() => controller.abort(), 20000);
 
       const upstreamResponse = await fetch(normalizedUrl, {
         method: fetchMethod === 'POST' ? 'POST' : 'GET',

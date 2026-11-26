@@ -288,3 +288,32 @@ export interface GeoFetchDebugEntry {
   errorMessage: string;
 }
 
+export type MouzaLoadState =
+  | { status: 'IDLE' }
+  | {
+      status: 'LOADING';
+      upazilaId: string;
+      districtId?: string | null;
+      endpointOrAssetPath?: string;
+    }
+  | {
+      status: 'SUCCESS';
+      items: MouzaNode[];
+      source: GeoSourceStatus;
+      upazilaId: string;
+      upazilaBbs?: string;
+      districtBbs?: string;
+      endpointOrAssetPath?: string;
+      retrievedAt: string;
+    }
+  | {
+      status: 'ERROR';
+      upazilaId: string;
+      upazilaBbs?: string;
+      districtBbs?: string;
+      httpCode: number | null;
+      endpointOrAssetPath: string;
+      rawMessage: string;
+    };
+
+
