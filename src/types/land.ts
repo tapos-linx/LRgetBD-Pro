@@ -39,6 +39,8 @@ export interface UpazilaNode {
   nameEn: string;
   nameBn: string;
   eporchaSlug: string;
+  bbsCode?: string;
+  districtBbsCode?: string;
   mouzas: MouzaNode[];
 }
 
@@ -272,4 +274,17 @@ export interface GithubReleaseAssetInfo {
   statusMessage: string;
 }
 
+export interface GeoFetchDebugEntry {
+  id: string;
+  timestamp: string;
+  transport: 'CAPACITOR_NATIVE_HTTP' | 'FETCH_PROXY' | 'FETCH_DIRECT';
+  targetUrl: string;
+  requestUrl: string;
+  finalUrl?: string;
+  httpStatus: number | null;
+  statusText?: string;
+  headers: Record<string, string>;
+  rawBody: string;
+  errorMessage: string;
+}
 

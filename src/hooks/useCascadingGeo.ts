@@ -1,13 +1,173 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DistrictNode,
   DivisionNode,
+  GeoFetchDebugEntry,
   GeoSourceStatus,
   MouzaNode,
   UpazilaNode,
 } from '../types/land';
 import { BANGLADESH_NATIONWIDE_HIERARCHY } from '../data/bangladeshNationwideHierarchy';
 import { geoDiscovery } from '../services/geoDiscoveryService';
+
+function extractUrlFromFetchInput(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input;
+  if (input instanceof URL) return input.toString();
+  if (typeof Request !== 'undefined' && input instanceof Request) return input.url;
+  return String((input as { url?: unknown })?.url || input || '');
+}
+
+function resolveTargetPortalUrl(requestUrl: string): string {
+  try {
+    if (requestUrl.includes('/api/eporcha-proxy')) {
+      const parsed = new URL(requestUrl, 'https://localhost');
+      const target = parsed.searchParams.get('url');
+      if (target) return target;
+    }
+  } catch {
+    // Fall back to raw requestUrl
+  }
+  return requestUrl;
+}
+
+function readHeadersMap(headers?: Headers): Record<string, string> {
+  const out: Record<string, string> = {};
+  try {
+    if (headers && typeof headers.entries === 'function') {
+      for (const [k, v] of headers.entries()) {
+        out[k] = v;
+      }
+    }
+  } catch {
+    // Ignore header iteration failures
+  }
+  return out;
+}
+
+/**
+ * Intercepts fetch() calls targeting eporcha.tech (directly or via /api/eporcha-proxy).
+ * If HTTP fails or response body is empty, HTML, or malformed JSON, captures raw body,
+ * headers, and status code without disturbing the response stream consumed by callers.
+ */
+export function installEporchaFetchInterceptor(
+  onErrorEntry: (entry: GeoFetchDebugEntry) => void
+): () => void {
+  if (typeof globalThis === 'undefined' || typeof globalThis.fetch !== 'function') {
+    return () => {};
+  }
+
+  const originalFetch = globalThis.fetch;
+
+  const interceptedFetch: typeof globalThis.fetch = async (
+    input: RequestInfo | URL,
+    init?: RequestInit
+  ): Promise<Response> => {
+    const requestUrl = extractUrlFromFetchInput(input);
+    const isEporchaTarget =
+      requestUrl.includes('eporcha.tech') || requestUrl.includes('/api/eporcha-proxy');
+
+    if (!isEporchaTarget) {
+      return originalFetch(input, init);
+    }
+
+    const targetUrl = resolveTargetPortalUrl(requestUrl);
+    const transport: GeoFetchDebugEntry['transport'] = requestUrl.includes('/api/eporcha-proxy')
+      ? 'FETCH_PROXY'
+      : 'FETCH_DIRECT';
+
+    let response: Response;
+    try {
+      response = await originalFetch(input, init);
+    } catch (err) {
+      onErrorEntry({
+        id: `dbg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        timestamp: new Date().toISOString(),
+        transport,
+        targetUrl,
+        requestUrl,
+        httpStatus: 0,
+        headers: {},
+        rawBody: '',
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
+
+    try {
+      const cloned =
+        typeof (response as { clone?: unknown }).clone === 'function'
+          ? response.clone()
+          : null;
+      const headers = readHeadersMap(response.headers);
+
+      if (cloned && typeof cloned.text === 'function') {
+        const rawText = await cloned.text();
+        const trimmed = rawText.trim();
+        const lower = trimmed.toLowerCase();
+        const rawBody =
+          rawText.length > 4000 ? `${rawText.slice(0, 4000)}\n... [truncated]` : rawText;
+
+        let detectedError: string | null = null;
+        if (!response.ok) {
+          detectedError = `Upstream HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`;
+        } else if (!trimmed) {
+          detectedError = 'Empty upstream response body';
+        } else if (trimmed.startsWith('<') || lower.startsWith('<!doctype')) {
+          detectedError = 'Upstream response is HTML instead of JSON';
+        } else {
+          try {
+            JSON.parse(trimmed);
+          } catch (parseErr) {
+            detectedError = `Malformed JSON response: ${
+              parseErr instanceof Error ? parseErr.message : String(parseErr)
+            }`;
+          }
+        }
+
+        if (detectedError) {
+          onErrorEntry({
+            id: `dbg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            timestamp: new Date().toISOString(),
+            transport,
+            targetUrl,
+            requestUrl,
+            finalUrl: response.url || undefined,
+            httpStatus: response.status,
+            statusText: response.statusText || undefined,
+            headers,
+            rawBody,
+            errorMessage: detectedError,
+          });
+        }
+      } else if (!response.ok) {
+        onErrorEntry({
+          id: `dbg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          timestamp: new Date().toISOString(),
+          transport,
+          targetUrl,
+          requestUrl,
+          finalUrl: response.url || undefined,
+          httpStatus: response.status,
+          statusText: response.statusText || undefined,
+          headers,
+          rawBody: '',
+          errorMessage: `Upstream HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`,
+        });
+      }
+    } catch {
+      // Never let interceptor inspection break caller flow
+    }
+
+    return response;
+  };
+
+  globalThis.fetch = interceptedFetch;
+  return () => {
+    if (globalThis.fetch === interceptedFetch) {
+      globalThis.fetch = originalFetch;
+    }
+  };
+}
 
 export interface UseCascadingGeoReturn {
   // Cascading Selection State
@@ -30,6 +190,12 @@ export interface UseCascadingGeoReturn {
   discoveryStatus: string | null;
   geoSourceStatus: GeoSourceStatus | null;
   discoveryError: string | null;
+
+  // Temporary Discovery Debug Log Interceptor Overlay
+  debugLogs: GeoFetchDebugEntry[];
+  isDebugOverlayOpen: boolean;
+  setIsDebugOverlayOpen: (open: boolean) => void;
+  clearDebugLogs: () => void;
 
   // Active Hierarchy Nodes
   activeDivision: DivisionNode | null;
@@ -108,6 +274,39 @@ export function useCascadingGeo(): UseCascadingGeoReturn {
     initialMouzas.length > 0 ? 'LOCAL_DATASET' : null
   );
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  const [debugLogs, setDebugLogs] = useState<GeoFetchDebugEntry[]>([]);
+  const [isDebugOverlayOpen, setIsDebugOverlayOpen] = useState(false);
+  const upazilaRequestSeqRef = useRef(0);
+
+  const appendDebugLog = useCallback((entry: GeoFetchDebugEntry) => {
+    setDebugLogs((prev) => {
+      const recentDup = prev[0];
+      if (
+        recentDup &&
+        recentDup.targetUrl === entry.targetUrl &&
+        recentDup.httpStatus === entry.httpStatus &&
+        recentDup.errorMessage === entry.errorMessage &&
+        Math.abs(Date.parse(entry.timestamp) - Date.parse(recentDup.timestamp)) < 1500
+      ) {
+        return prev;
+      }
+      return [entry, ...prev].slice(0, 20);
+    });
+    setIsDebugOverlayOpen(true);
+  }, []);
+
+  const clearDebugLogs = useCallback(() => {
+    setDebugLogs([]);
+  }, []);
+
+  useEffect(() => {
+    const restoreFetch = installEporchaFetchInterceptor(appendDebugLog);
+    const unsubscribeNative = geoDiscovery.onDebugError(appendDebugLog);
+    return () => {
+      restoreFetch();
+      unsubscribeNative();
+    };
+  }, [appendDebugLog]);
 
   // Active Division
   const activeDivision = useMemo(() => {
@@ -243,6 +442,8 @@ export function useCascadingGeo(): UseCascadingGeoReturn {
         return;
       }
 
+      const requestSeq = ++upazilaRequestSeqRef.current;
+
       setIsDiscovering(true);
       setDiscoveryError(null);
       setDiscoveryStatus(
@@ -252,8 +453,16 @@ export function useCascadingGeo(): UseCascadingGeoReturn {
       try {
         const summary = await geoDiscovery.queryMouzasFromPortalUrl(
           upzId,
-          effectiveDistrictId
+          effectiveDistrictId,
+          authUpz?.bbsCode && authUpz?.districtBbsCode
+            ? {
+                bbsCode: authUpz.bbsCode,
+                districtBbsCode: authUpz.districtBbsCode,
+              }
+            : undefined
         );
+        if (requestSeq !== upazilaRequestSeqRef.current) return;
+
         const { fullMouzaList, allMouzaIds } = buildFullMouzaSelection(
           summary.mouzas,
           upzId
@@ -264,6 +473,10 @@ export function useCascadingGeo(): UseCascadingGeoReturn {
         setSelectedMouzaIds(allMouzaIds);
         setGeoSourceStatus(summary.sourceStatus);
         setDiscoveryError(summary.errorMessage || null);
+
+        if (summary.debugDiagnostic) {
+          appendDebugLog(summary.debugDiagnostic);
+        }
 
         if (summary.sourceStatus === 'FAILED') {
           setDiscoveryStatus(
@@ -280,16 +493,19 @@ export function useCascadingGeo(): UseCascadingGeoReturn {
           );
         }
       } catch (err) {
+        if (requestSeq !== upazilaRequestSeqRef.current) return;
         const msg = err instanceof Error ? err.message : String(err);
         console.error('Mouza URL Discovery Failed:', err);
         setGeoSourceStatus('FAILED');
         setDiscoveryError(msg);
         setDiscoveryStatus(`Failed to fetch Mouzas for ${upzName}: ${msg}`);
       } finally {
-        setIsDiscovering(false);
+        if (requestSeq === upazilaRequestSeqRef.current) {
+          setIsDiscovering(false);
+        }
       }
     },
-    [upazilas, divisions, selectedDistrictId, buildFullMouzaSelection]
+    [upazilas, divisions, selectedDistrictId, buildFullMouzaSelection, appendDebugLog]
   );
 
   // 2. District Selection Handler — First fetches ALL Upazilas for the District from URL, populates the cascading menu, then fetches Mouzas for the first Upazila
@@ -334,6 +550,10 @@ export function useCascadingGeo(): UseCascadingGeoReturn {
         const upzSummary = await geoDiscovery.queryUpazilasFromPortalUrl(distId);
         const discoveredUpazilas = upzSummary.upazilas;
 
+        if (upzSummary.debugDiagnostic) {
+          appendDebugLog(upzSummary.debugDiagnostic);
+        }
+
         setUpazilas(discoveredUpazilas);
         setGeoSourceStatus(upzSummary.sourceStatus);
         setDiscoveryError(upzSummary.errorMessage || null);
@@ -366,7 +586,7 @@ export function useCascadingGeo(): UseCascadingGeoReturn {
         setIsDiscovering(false);
       }
     },
-    [districts, divisions, handleUpazilaChange]
+    [districts, divisions, handleUpazilaChange, appendDebugLog]
   );
 
   // 3. Division Selection Handler — Cascades down to first District and triggers District -> Upazila -> Mouza URL discovery
@@ -589,6 +809,11 @@ export function useCascadingGeo(): UseCascadingGeoReturn {
     discoveryStatus,
     geoSourceStatus,
     discoveryError,
+
+    debugLogs,
+    isDebugOverlayOpen,
+    setIsDebugOverlayOpen,
+    clearDebugLogs,
 
     activeDivision,
     activeDistrict,

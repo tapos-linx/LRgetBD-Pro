@@ -3,7 +3,8 @@ import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { geoDiscovery } from './geoDiscoveryService';
 import { geoDb } from './geographicDbService';
 import { batchMouzasForQueue, evaluateWorkWindowStatus, createInitialConcurrencyTelemetry, evaluateAutoConcurrencyStep, computeLatencyTrendWindow, createInitialSmartPauseState, evaluateSmartPauseStep, applyTaskRetryBudgetPolicy, retryFailedTasks } from './queueEngine';
-import { MouzaNode, SmartSchedulerConfig, ProxyConfig, QueueTask, SmartPauseConfig } from '../types/land';
+import { installEporchaFetchInterceptor } from '../hooks/useCascadingGeo';
+import { GeoFetchDebugEntry, MouzaNode, SmartSchedulerConfig, ProxyConfig, QueueTask, SmartPauseConfig } from '../types/land';
 
 // Mock the global fetch
 global.fetch = vi.fn();
@@ -559,8 +560,170 @@ describe('Phase 4-7: Nationwide Geographic Discovery & Batching', () => {
       vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
     }
   });
+
+  it('Scenario 16: Resolves romanization variance (Bancharampur -> BANCHHARAMPUR) and carries live BBS codes into Mouza lookup', async () => {
+    const bbs = geoDiscovery.findUpazilaBbs('upz-bancharampur', 'dist-brahmanbaria');
+    expect(bbs).not.toBeNull();
+    expect(bbs?.DISTRICT_BBS_CODE).toBe('12');
+    expect(bbs?.BBS_CODE).toBe('04');
+
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+    try {
+      vi.mocked(CapacitorHttp.get).mockResolvedValueOnce({
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        url: 'https://eporcha.tech/api/dlrms/upazilas?DISTRICT_BBS_CODE=12',
+        data: {
+          success: true,
+          data: [
+            { ID: 999999, NAME: 'বিজয়নগর', NAME_EN: 'BIJOYNAGAR NEW', BBS_CODE: '91', DISTRICT_BBS_CODE: '12' },
+          ],
+        },
+      });
+
+      const upzRes = await geoDiscovery.queryUpazilasFromPortalUrl('dist-brahmanbaria');
+      expect(upzRes.upazilas[0].bbsCode).toBe('91');
+      expect(upzRes.upazilas[0].districtBbsCode).toBe('12');
+
+      vi.mocked(CapacitorHttp.get).mockResolvedValueOnce({
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        url: 'https://eporcha.tech/api/dlrms/mouzas/jl-numbers?DISTRICT_BBS_CODE=12&UPAZILA_BBS_CODE=91',
+        data: {
+          success: true,
+          data: [{ ID: 1, MOUZA_NAME: 'নতুন মৌজা', JL_NUMBER: '7' }],
+        },
+      });
+
+      const mzRes = await geoDiscovery.queryMouzasFromPortalUrl(
+        upzRes.upazilas[0].id,
+        'dist-brahmanbaria',
+        {
+          bbsCode: upzRes.upazilas[0].bbsCode,
+          districtBbsCode: upzRes.upazilas[0].districtBbsCode,
+        }
+      );
+      expect(mzRes.isLive).toBe(true);
+      expect(mzRes.portalUrl).toContain('DISTRICT_BBS_CODE=12&UPAZILA_BBS_CODE=91');
+      expect(mzRes.totalFound).toBe(1);
+    } finally {
+      vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+    }
+  });
+
+  it('Scenario 17: Intercepts eporcha.tech HTML, malformed JSON, HTTP/network errors and captures headers/status/rawBody cleanly', async () => {
+    const captured: GeoFetchDebugEntry[] = [];
+    const savedFetch = globalThis.fetch;
+
+    // 1. Non-eporcha URL must pass through silently even on HTTP 500 HTML
+    const nonEporchaResp = new Response('<html>500</html>', {
+      status: 500,
+      statusText: 'Internal Server Error',
+      headers: { 'content-type': 'text/html' },
+    });
+    const proxyHtmlResp = new Response('<!DOCTYPE html><html><body>WAF Challenge</body></html>', {
+      status: 200,
+      statusText: 'OK',
+      headers: { 'content-type': 'text/html; charset=utf-8', server: 'cloudflare' },
+    });
+    const malformedJsonResp = new Response('{"broken":', {
+      status: 200,
+      statusText: 'OK',
+      headers: { 'content-type': 'application/json' },
+    });
+
+    const baseFetch = vi
+      .fn()
+      .mockResolvedValueOnce(nonEporchaResp)
+      .mockResolvedValueOnce(proxyHtmlResp)
+      .mockResolvedValueOnce(malformedJsonResp)
+      .mockRejectedValueOnce(new Error('ECONNRESET'));
+
+    globalThis.fetch = baseFetch as unknown as typeof fetch;
+
+    const uninstall = installEporchaFetchInterceptor((entry) => {
+      captured.push(entry);
+    });
+
+    try {
+      // Non-eporcha ignored
+      const resOther = await globalThis.fetch('/api/github-release-check');
+      expect(resOther.status).toBe(500);
+      expect(captured).toHaveLength(0);
+
+      // /api/eporcha-proxy HTML 200 captured AND caller response remains readable
+      const targetUrl = 'https://eporcha.tech/api/dlrms/mouzas/jl-numbers?DISTRICT_BBS_CODE=19&UPAZILA_BBS_CODE=81';
+      const resProxy = await globalThis.fetch(`/api/eporcha-proxy?url=${encodeURIComponent(targetUrl)}`);
+      expect(await resProxy.text()).toContain('WAF Challenge');
+      expect(captured).toHaveLength(1);
+      expect(captured[0]).toMatchObject({
+        transport: 'FETCH_PROXY',
+        targetUrl,
+        httpStatus: 200,
+        statusText: 'OK',
+      });
+      expect(captured[0].headers['content-type']).toContain('text/html');
+      expect(captured[0].headers.server).toBe('cloudflare');
+      expect(captured[0].rawBody).toContain('WAF Challenge');
+      expect(captured[0].errorMessage).toMatch(/HTML/i);
+
+      // Direct eporcha.tech malformed JSON captured
+      const directUrl = 'https://eporcha.tech/api/dlrms/upazilas?DISTRICT_BBS_CODE=19';
+      const resMalformed = await globalThis.fetch(directUrl);
+      expect(await resMalformed.text()).toBe('{"broken":');
+      expect(captured).toHaveLength(2);
+      expect(captured[1]).toMatchObject({
+        transport: 'FETCH_DIRECT',
+        targetUrl: directUrl,
+        httpStatus: 200,
+        rawBody: '{"broken":',
+      });
+      expect(captured[1].errorMessage).toMatch(/Malformed JSON/i);
+
+      // Network failure captured & rethrown
+      await expect(globalThis.fetch(directUrl)).rejects.toThrow('ECONNRESET');
+      expect(captured).toHaveLength(3);
+      expect(captured[2]).toMatchObject({
+        transport: 'FETCH_DIRECT',
+        httpStatus: 0,
+        errorMessage: 'ECONNRESET',
+      });
+    } finally {
+      uninstall();
+      expect(globalThis.fetch).toBe(baseFetch);
+      globalThis.fetch = savedFetch;
+    }
+
+    // 2. Native CapacitorHttp HTTP 403 HTML failure emits via geoDiscovery.onDebugError and debugDiagnostic
+    const serviceCaptured: GeoFetchDebugEntry[] = [];
+    const unsubscribe = geoDiscovery.onDebugError((entry) => {
+      serviceCaptured.push(entry);
+    });
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+
+    try {
+      vi.mocked(CapacitorHttp.get).mockResolvedValueOnce({
+        status: 403,
+        headers: { server: 'cloudflare', 'content-type': 'text/html', 'cf-ray': 'abc123-DAC' },
+        url: 'https://eporcha.tech/api/dlrms/mouzas/jl-numbers?DISTRICT_BBS_CODE=19&UPAZILA_BBS_CODE=81',
+        data: '<!DOCTYPE html><html><title>Just a moment...</title></html>',
+      });
+
+      const failSummary = await geoDiscovery.queryMouzasFromPortalUrl('upz-muradnagar', 'dist-cumilla');
+      expect(failSummary.isLive).toBe(false);
+      expect(failSummary.sourceStatus).toBe('FAILED');
+      expect(failSummary.debugDiagnostic).toBeDefined();
+      expect(failSummary.debugDiagnostic).toMatchObject({
+        transport: 'CAPACITOR_NATIVE_HTTP',
+        httpStatus: 403,
+      });
+      expect(failSummary.debugDiagnostic?.headers['cf-ray']).toBe('abc123-DAC');
+      expect(failSummary.debugDiagnostic?.rawBody).toContain('Just a moment...');
+      expect(serviceCaptured).toHaveLength(1);
+      expect(serviceCaptured[0].id).toBe(failSummary.debugDiagnostic?.id);
+    } finally {
+      unsubscribe();
+      vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+    }
+  });
 });
-
-
-
-

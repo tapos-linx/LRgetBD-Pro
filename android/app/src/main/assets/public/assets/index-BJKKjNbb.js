@@ -11673,6 +11673,58 @@ var BookOpen = createLucideIcon("book-open", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Bug = createLucideIcon("bug", [
+	["path", {
+		d: "M12 20v-9",
+		key: "1qisl0"
+	}],
+	["path", {
+		d: "M14 7a4 4 0 0 1 4 4v3a6 6 0 0 1-12 0v-3a4 4 0 0 1 4-4z",
+		key: "uouzyp"
+	}],
+	["path", {
+		d: "M14.12 3.88 16 2",
+		key: "qol33r"
+	}],
+	["path", {
+		d: "M21 21a4 4 0 0 0-3.81-4",
+		key: "1b0z45"
+	}],
+	["path", {
+		d: "M21 5a4 4 0 0 1-3.55 3.97",
+		key: "5cxbf6"
+	}],
+	["path", {
+		d: "M22 13h-4",
+		key: "1jl80f"
+	}],
+	["path", {
+		d: "M3 21a4 4 0 0 1 3.81-4",
+		key: "1fjd4g"
+	}],
+	["path", {
+		d: "M3 5a4 4 0 0 0 3.55 3.97",
+		key: "1d7oge"
+	}],
+	["path", {
+		d: "M6 13H2",
+		key: "82j7cp"
+	}],
+	["path", {
+		d: "m8 2 1.88 1.88",
+		key: "fmnt4t"
+	}],
+	["path", {
+		d: "M9 7.13V6a3 3 0 1 1 6 0v1.13",
+		key: "1vgav8"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var CalendarClock = createLucideIcon("calendar-clock", [
 	["path", {
 		d: "M16 14v2.2l1.6 1",
@@ -51635,7 +51687,7 @@ async function computeSha256Hex(buffer) {
 		return Array.from(new Uint8Array(hashBuffer)).map((b) => b.toString(16).padStart(2, "0")).join("");
 	}
 	const { createHash } = await __vitePreload(async () => {
-		const { createHash } = await import("./__vite-browser-external-Dcieqm1g.js").then((m) => /* @__PURE__ */ __toESM(m.default, 1));
+		const { createHash } = await import("./__vite-browser-external-BIWEu5wq.js").then((m) => /* @__PURE__ */ __toESM(m.default, 1));
 		return { createHash };
 	}, []);
 	return createHash("sha256").update(new Uint8Array(buffer)).digest("hex");
@@ -64693,6 +64745,13 @@ var GeographicDbService = class {
 };
 var geoDb = new GeographicDbService();
 // src/services/geoDiscoveryService.ts
+var GeoDiscoveryFetchError = class extends Error {
+	constructor(message, debugEntry) {
+		super(message);
+		this.name = "GeoDiscoveryFetchError";
+		this.debugEntry = debugEntry;
+	}
+};
 function formatPortalNameEn(raw) {
 	const trimmed = String(raw || "").trim();
 	if (!trimmed) return "Unknown Upazila";
@@ -64726,6 +64785,35 @@ var NATIVE_PORTAL_HEADERS = {
 var GeoDiscoveryService = class {
 	constructor() {
 		this.baseUrl = "https://eporcha.tech/api";
+		this.liveUpazilaBbsCache = /* @__PURE__ */ new Map();
+		this.debugListeners = /* @__PURE__ */ new Set();
+	}
+	onDebugError(listener) {
+		this.debugListeners.add(listener);
+		return () => {
+			this.debugListeners.delete(listener);
+		};
+	}
+	emitDebugEntry(entry) {
+		for (const listener of this.debugListeners) try {
+			listener(entry);
+		} catch {}
+	}
+	formatRawBodySnippet(raw) {
+		if (raw === null || raw === void 0) return "";
+		const str = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2);
+		return str.length > 4e3 ? `${str.slice(0, 4e3)}\n... [truncated]` : str;
+	}
+	extractFetchHeaders(response) {
+		const out = {};
+		try {
+			const hdrs = response?.headers;
+			if (hdrs && typeof hdrs.entries === "function") for (const [k, v] of hdrs.entries()) out[k] = v;
+		} catch {}
+		return out;
+	}
+	cacheDiscoveredUpazilaBbs(districtId, upazilaId, record) {
+		this.liveUpazilaBbsCache.set(`${districtId}::${upazilaId}`, record);
 	}
 	parseJsonValue(raw) {
 		if (typeof raw === "string") {
@@ -64742,39 +64830,175 @@ var GeoDiscoveryService = class {
 		if (raw === null || raw === void 0) throw new Error("Empty upstream response body");
 		return raw;
 	}
-	async safeParseJson(response) {
-		if (!response) throw new Error("Missing HTTP response object");
+	async safeParseJsonWithRaw(response) {
+		if (!response) return {
+			rawBody: "",
+			error: "Missing HTTP response object"
+		};
 		if (typeof response.text === "function") {
 			const text = await response.text();
-			return this.parseJsonValue(text);
+			const rawBody = this.formatRawBodySnippet(text);
+			try {
+				return {
+					parsed: this.parseJsonValue(text),
+					rawBody
+				};
+			} catch (err) {
+				return {
+					rawBody,
+					error: err instanceof Error ? err.message : String(err)
+				};
+			}
 		}
 		if (typeof response.json === "function") {
-			const parsed = await response.json();
-			return this.parseJsonValue(parsed);
+			const jsonVal = await response.json();
+			const rawBody = this.formatRawBodySnippet(jsonVal);
+			try {
+				return {
+					parsed: this.parseJsonValue(jsonVal),
+					rawBody
+				};
+			} catch (err) {
+				return {
+					rawBody,
+					error: err instanceof Error ? err.message : String(err)
+				};
+			}
 		}
-		throw new Error("Response object does not implement text() or json()");
+		return {
+			rawBody: "",
+			error: "Response object does not implement text() or json()"
+		};
+	}
+	createDebugEntry(params) {
+		return {
+			id: `dbg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+			timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+			...params
+		};
 	}
 	/**
 	* Executes a GET request for JSON against https://eporcha.tech.
 	* - Inside Capacitor Android/iOS APK: calls CapacitorHttp.get() directly to avoid hitting
 	*   https://localhost/api/eporcha-proxy (which does not exist in the packaged APK and serves index.html).
 	* - In Web browser / Express relay / tests: calls `/api/eporcha-proxy?url=...`.
+	* Captures raw response body, headers, and status code on every failure or malformed JSON response.
 	*/
 	async fetchPortalJson(targetPortalUrl) {
 		if (isNativeCapacitorRuntime()) {
-			const nativeRes = await CapacitorHttp.get({
-				url: targetPortalUrl,
-				headers: NATIVE_PORTAL_HEADERS,
-				connectTimeout: 1e4,
-				readTimeout: 1e4
-			});
-			if (!nativeRes || nativeRes.status < 200 || nativeRes.status >= 300) throw new Error(`Upstream HTTP ${nativeRes?.status ?? "unknown"} while querying portal`);
-			return this.parseJsonValue(nativeRes.data);
+			let nativeRes;
+			try {
+				nativeRes = await CapacitorHttp.get({
+					url: targetPortalUrl,
+					headers: NATIVE_PORTAL_HEADERS,
+					connectTimeout: 1e4,
+					readTimeout: 1e4
+				});
+			} catch (err) {
+				const errorMessage = err instanceof Error ? err.message : String(err);
+				const debugEntry = this.createDebugEntry({
+					transport: "CAPACITOR_NATIVE_HTTP",
+					targetUrl: targetPortalUrl,
+					requestUrl: targetPortalUrl,
+					httpStatus: 0,
+					headers: {},
+					rawBody: "",
+					errorMessage
+				});
+				this.emitDebugEntry(debugEntry);
+				throw new GeoDiscoveryFetchError(errorMessage, debugEntry);
+			}
+			const rawBody = this.formatRawBodySnippet(nativeRes?.data);
+			const headers = nativeRes?.headers || {};
+			if (!nativeRes || nativeRes.status < 200 || nativeRes.status >= 300) {
+				const msg = `Upstream HTTP ${nativeRes?.status ?? "unknown"} while querying portal`;
+				const debugEntry = this.createDebugEntry({
+					transport: "CAPACITOR_NATIVE_HTTP",
+					targetUrl: targetPortalUrl,
+					requestUrl: targetPortalUrl,
+					finalUrl: nativeRes?.url,
+					httpStatus: nativeRes?.status ?? null,
+					headers,
+					rawBody,
+					errorMessage: msg
+				});
+				this.emitDebugEntry(debugEntry);
+				throw new GeoDiscoveryFetchError(msg, debugEntry);
+			}
+			try {
+				return this.parseJsonValue(nativeRes.data);
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : String(err);
+				const debugEntry = this.createDebugEntry({
+					transport: "CAPACITOR_NATIVE_HTTP",
+					targetUrl: targetPortalUrl,
+					requestUrl: targetPortalUrl,
+					finalUrl: nativeRes.url,
+					httpStatus: nativeRes.status,
+					headers,
+					rawBody,
+					errorMessage: msg
+				});
+				this.emitDebugEntry(debugEntry);
+				throw new GeoDiscoveryFetchError(msg, debugEntry);
+			}
 		}
 		const proxyUrl = `/api/eporcha-proxy?url=${encodeURIComponent(targetPortalUrl)}`;
-		const response = await fetch(proxyUrl);
-		if (!response || !response.ok) throw new Error(`Upstream HTTP ${response?.status ?? "unknown"} while querying portal`);
-		return this.safeParseJson(response);
+		let response;
+		try {
+			response = await fetch(proxyUrl);
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			const debugEntry = this.createDebugEntry({
+				transport: "FETCH_PROXY",
+				targetUrl: targetPortalUrl,
+				requestUrl: proxyUrl,
+				httpStatus: 0,
+				headers: {},
+				rawBody: "",
+				errorMessage: msg
+			});
+			this.emitDebugEntry(debugEntry);
+			throw new GeoDiscoveryFetchError(msg, debugEntry);
+		}
+		const headers = this.extractFetchHeaders(response);
+		if (!response || !response.ok) {
+			let rawBody = "";
+			try {
+				if (response && typeof response.text === "function") rawBody = this.formatRawBodySnippet(await response.text());
+			} catch {}
+			const msg = `Upstream HTTP ${response?.status ?? "unknown"} while querying portal`;
+			const debugEntry = this.createDebugEntry({
+				transport: "FETCH_PROXY",
+				targetUrl: targetPortalUrl,
+				requestUrl: proxyUrl,
+				finalUrl: response?.url,
+				httpStatus: response?.status ?? null,
+				statusText: response?.statusText,
+				headers,
+				rawBody,
+				errorMessage: msg
+			});
+			this.emitDebugEntry(debugEntry);
+			throw new GeoDiscoveryFetchError(msg, debugEntry);
+		}
+		const parsedOutcome = await this.safeParseJsonWithRaw(response);
+		if (parsedOutcome.error) {
+			const debugEntry = this.createDebugEntry({
+				transport: "FETCH_PROXY",
+				targetUrl: targetPortalUrl,
+				requestUrl: proxyUrl,
+				finalUrl: response.url,
+				httpStatus: response.status ?? 200,
+				statusText: response.statusText,
+				headers,
+				rawBody: parsedOutcome.rawBody,
+				errorMessage: parsedOutcome.error
+			});
+			this.emitDebugEntry(debugEntry);
+			throw new GeoDiscoveryFetchError(parsedOutcome.error, debugEntry);
+		}
+		return parsedOutcome.parsed;
 	}
 	findAuthoritativeDivision(divisionId) {
 		const clean = divisionId.toLowerCase();
@@ -64810,6 +65034,10 @@ var GeoDiscoveryService = class {
 		const cleanUpzRaw = upazilaId.replace(/^upz-/, "").trim();
 		const cleanUpz = normalizeLookupKey(cleanUpzRaw);
 		if (!cleanUpz) return null;
+		if (districtId && districtId.trim() !== "") {
+			const cached = this.liveUpazilaBbsCache.get(`${districtId}::${upazilaId}`);
+			if (cached) return cached;
+		}
 		const upzList = bangladeshUpazilasData_default;
 		if (districtId !== void 0 && districtId !== null && districtId.trim() !== "") {
 			const cleanDistRaw = districtId.replace(/^dist-/, "").trim();
@@ -64825,7 +65053,13 @@ var GeoDiscoveryService = class {
 			if (!distCode && /^\d{1,3}$/.test(cleanDistRaw)) distCode = cleanDistRaw.padStart(2, "0");
 			if (!distCode) return null;
 			const paddedDist = String(distCode).padStart(2, "0");
-			return upzList.filter((u) => String(u.DISTRICT_BBS_CODE).trim().padStart(2, "0") === paddedDist).find((u) => normalizeLookupKey(u.NAME_EN) === cleanUpz || String(u.BBS_CODE).trim() === cleanUpzRaw) || null;
+			const distMatches = upzList.filter((u) => String(u.DISTRICT_BBS_CODE).trim().padStart(2, "0") === paddedDist);
+			const exactWithinDist = distMatches.find((u) => normalizeLookupKey(u.NAME_EN) === cleanUpz || String(u.BBS_CODE).trim() === cleanUpzRaw);
+			if (exactWithinDist) return exactWithinDist;
+			const romanizedKey = cleanUpz.replace(/chh/g, "ch");
+			const romanizedWithinDist = distMatches.filter((u) => normalizeLookupKey(u.NAME_EN).replace(/chh/g, "ch") === romanizedKey);
+			if (romanizedWithinDist.length === 1) return romanizedWithinDist[0];
+			return null;
 		}
 		const exactMatches = upzList.filter((u) => normalizeLookupKey(u.NAME_EN) === cleanUpz);
 		if (exactMatches.length === 1) return exactMatches[0];
@@ -64899,6 +65133,7 @@ var GeoDiscoveryService = class {
 		const retrievedAt = (/* @__PURE__ */ new Date()).toISOString();
 		const targetPortalUrl = distCode ? `${this.baseUrl}/dlrms/upazilas?DISTRICT_BBS_CODE=${encodeURIComponent(distCode)}` : `${this.baseUrl}/get-upazilas?district_id=${encodeURIComponent(cleanId)}`;
 		let lastError;
+		let lastDebugDiagnostic;
 		try {
 			const json = await this.fetchPortalJson(targetPortalUrl);
 			let rawList = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
@@ -64923,13 +65158,28 @@ var GeoDiscoveryService = class {
 					seenSourceKeys.add(sourceKey);
 					if (seenIds.has(id)) id = `${id}-${u.BBS_CODE || u.ID || upazilas.length + 1}`;
 					seenIds.add(id);
-					upazilas.push({
+					const resolvedUpzBbs = u.BBS_CODE !== void 0 ? String(u.BBS_CODE).trim() : void 0;
+					const resolvedDistBbs = u.DISTRICT_BBS_CODE !== void 0 ? String(u.DISTRICT_BBS_CODE).trim() : distCode || void 0;
+					const node = {
 						id,
 						nameEn: isNabinagar ? "Nabinagar" : formattedEn,
 						nameBn: isNabinagar ? "নবীনগর" : String(rawNameBn).trim(),
 						eporchaSlug: isNabinagar ? "nabinagar" : upzSlug,
+						bbsCode: resolvedUpzBbs,
+						districtBbsCode: resolvedDistBbs,
 						mouzas: isNabinagar ? [...NABINAGAR_176_MOUZAS] : []
+					};
+					if (resolvedUpzBbs && resolvedDistBbs) this.cacheDiscoveredUpazilaBbs(districtId, id, {
+						ID: Number(u.ID) || 0,
+						NAME: node.nameBn,
+						NAME_EN: node.nameEn,
+						BBS_CODE: resolvedUpzBbs,
+						DIVISION_BBS_CODE: String(u.DIVISION_BBS_CODE || ""),
+						DISTRICT_BBS_CODE: resolvedDistBbs,
+						DISTRICT_NAME: String(u.DISTRICT_NAME || authDist?.nameBn || ""),
+						DISTRICT_NAME_EN: String(u.DISTRICT_NAME_EN || authDist?.nameEn || "")
 					});
+					upazilas.push(node);
 				}
 				if (upazilas.length > 0) {
 					for (const u of upazilas) try {
@@ -64950,6 +65200,7 @@ var GeoDiscoveryService = class {
 			}
 			lastError = `Portal returned 0 Upazilas for district ${authDist?.nameEn || cleanId}`;
 		} catch (error) {
+			if (error instanceof GeoDiscoveryFetchError) lastDebugDiagnostic = error.debugEntry;
 			lastError = error instanceof Error ? error.message : String(error);
 			console.warn("Primary Upazila URL discovery error:", error);
 		}
@@ -64963,7 +65214,8 @@ var GeoDiscoveryService = class {
 			sourceStatus: "LOCAL_DATASET",
 			isLive: false,
 			retrievedAt,
-			errorMessage: lastError
+			errorMessage: lastError,
+			debugDiagnostic: lastDebugDiagnostic
 		};
 		return {
 			districtId,
@@ -64975,7 +65227,8 @@ var GeoDiscoveryService = class {
 			sourceStatus: lastError ? "FAILED" : "NOT_FOUND",
 			isLive: false,
 			retrievedAt,
-			errorMessage: lastError || `No Upazilas found for ${cleanId}`
+			errorMessage: lastError || `No Upazilas found for ${cleanId}`,
+			debugDiagnostic: lastDebugDiagnostic
 		};
 	}
 	/**
@@ -64987,10 +65240,19 @@ var GeoDiscoveryService = class {
 	/**
 	* Queries eporcha.tech for all Mouzas of an Upazila and tracks honest source provenance.
 	*/
-	async queryMouzasFromPortalUrl(upazilaId, districtId) {
+	async queryMouzasFromPortalUrl(upazilaId, districtId, bbsHint) {
 		const cleanId = upazilaId.replace(/^upz-/, "");
 		const retrievedAt = (/* @__PURE__ */ new Date()).toISOString();
-		const bbsMatch = this.findUpazilaBbs(upazilaId, districtId);
+		const bbsMatch = this.findUpazilaBbs(upazilaId, districtId) || (bbsHint?.bbsCode && bbsHint?.districtBbsCode ? {
+			ID: 0,
+			NAME: cleanId,
+			NAME_EN: cleanId,
+			BBS_CODE: bbsHint.bbsCode,
+			DIVISION_BBS_CODE: "",
+			DISTRICT_BBS_CODE: bbsHint.districtBbsCode,
+			DISTRICT_NAME: districtId || "",
+			DISTRICT_NAME_EN: districtId || ""
+		} : null);
 		if (districtId && districtId.trim() !== "" && !bbsMatch && !this.findAuthoritativeUpazila(upazilaId, districtId)) return {
 			upazilaId,
 			upazilaNameEn: cleanId,
@@ -65005,6 +65267,7 @@ var GeoDiscoveryService = class {
 		};
 		const targetPortalUrl = bbsMatch ? `${this.baseUrl}/dlrms/mouzas/jl-numbers?DISTRICT_BBS_CODE=${bbsMatch.DISTRICT_BBS_CODE}&UPAZILA_BBS_CODE=${bbsMatch.BBS_CODE}` : `${this.baseUrl}/get-mouzas?upazila_id=${encodeURIComponent(cleanId)}`;
 		let lastError;
+		let lastDebugDiagnostic;
 		try {
 			const json = await this.fetchPortalJson(targetPortalUrl);
 			const rawList = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : [];
@@ -65068,6 +65331,7 @@ var GeoDiscoveryService = class {
 			}
 			lastError = `Portal returned 0 valid Mouzas for ${bbsMatch?.NAME_EN || cleanId}`;
 		} catch (error) {
+			if (error instanceof GeoDiscoveryFetchError) lastDebugDiagnostic = error.debugEntry;
 			lastError = error instanceof Error ? error.message : String(error);
 			console.warn("Primary eporcha.tech URL query failed:", error);
 		}
@@ -65082,7 +65346,8 @@ var GeoDiscoveryService = class {
 			sourceStatus: "LOCAL_DATASET",
 			isLive: false,
 			retrievedAt,
-			errorMessage: lastError
+			errorMessage: lastError,
+			debugDiagnostic: lastDebugDiagnostic
 		};
 		return {
 			upazilaId,
@@ -65094,12 +65359,116 @@ var GeoDiscoveryService = class {
 			sourceStatus: lastError ? "FAILED" : "NOT_FOUND",
 			isLive: false,
 			retrievedAt,
-			errorMessage: lastError || `No Mouzas found for ${cleanId}`
+			errorMessage: lastError || `No Mouzas found for ${cleanId}`,
+			debugDiagnostic: lastDebugDiagnostic
 		};
 	}
 };
 var geoDiscovery = new GeoDiscoveryService();
 // src/hooks/useCascadingGeo.ts
+function extractUrlFromFetchInput(input) {
+	if (typeof input === "string") return input;
+	if (input instanceof URL) return input.toString();
+	if (typeof Request !== "undefined" && input instanceof Request) return input.url;
+	return String(input?.url || input || "");
+}
+function resolveTargetPortalUrl(requestUrl) {
+	try {
+		if (requestUrl.includes("/api/eporcha-proxy")) {
+			const target = new URL(requestUrl, "https://localhost").searchParams.get("url");
+			if (target) return target;
+		}
+	} catch {}
+	return requestUrl;
+}
+function readHeadersMap(headers) {
+	const out = {};
+	try {
+		if (headers && typeof headers.entries === "function") for (const [k, v] of headers.entries()) out[k] = v;
+	} catch {}
+	return out;
+}
+/**
+* Intercepts fetch() calls targeting eporcha.tech (directly or via /api/eporcha-proxy).
+* If HTTP fails or response body is empty, HTML, or malformed JSON, captures raw body,
+* headers, and status code without disturbing the response stream consumed by callers.
+*/
+function installEporchaFetchInterceptor(onErrorEntry) {
+	if (typeof globalThis === "undefined" || typeof globalThis.fetch !== "function") return () => {};
+	const originalFetch = globalThis.fetch;
+	const interceptedFetch = async (input, init) => {
+		const requestUrl = extractUrlFromFetchInput(input);
+		if (!(requestUrl.includes("eporcha.tech") || requestUrl.includes("/api/eporcha-proxy"))) return originalFetch(input, init);
+		const targetUrl = resolveTargetPortalUrl(requestUrl);
+		const transport = requestUrl.includes("/api/eporcha-proxy") ? "FETCH_PROXY" : "FETCH_DIRECT";
+		let response;
+		try {
+			response = await originalFetch(input, init);
+		} catch (err) {
+			onErrorEntry({
+				id: `dbg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+				timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+				transport,
+				targetUrl,
+				requestUrl,
+				httpStatus: 0,
+				headers: {},
+				rawBody: "",
+				errorMessage: err instanceof Error ? err.message : String(err)
+			});
+			throw err;
+		}
+		try {
+			const cloned = typeof response.clone === "function" ? response.clone() : null;
+			const headers = readHeadersMap(response.headers);
+			if (cloned && typeof cloned.text === "function") {
+				const rawText = await cloned.text();
+				const trimmed = rawText.trim();
+				const lower = trimmed.toLowerCase();
+				const rawBody = rawText.length > 4e3 ? `${rawText.slice(0, 4e3)}\n... [truncated]` : rawText;
+				let detectedError = null;
+				if (!response.ok) detectedError = `Upstream HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`;
+				else if (!trimmed) detectedError = "Empty upstream response body";
+				else if (trimmed.startsWith("<") || lower.startsWith("<!doctype")) detectedError = "Upstream response is HTML instead of JSON";
+				else try {
+					JSON.parse(trimmed);
+				} catch (parseErr) {
+					detectedError = `Malformed JSON response: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`;
+				}
+				if (detectedError) onErrorEntry({
+					id: `dbg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+					timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+					transport,
+					targetUrl,
+					requestUrl,
+					finalUrl: response.url || void 0,
+					httpStatus: response.status,
+					statusText: response.statusText || void 0,
+					headers,
+					rawBody,
+					errorMessage: detectedError
+				});
+			} else if (!response.ok) onErrorEntry({
+				id: `dbg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+				timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+				transport,
+				targetUrl,
+				requestUrl,
+				finalUrl: response.url || void 0,
+				httpStatus: response.status,
+				statusText: response.statusText || void 0,
+				headers,
+				rawBody: "",
+				errorMessage: `Upstream HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`
+			});
+		} catch {}
+		return response;
+	};
+	globalThis.fetch = interceptedFetch;
+	return () => {
+		if (globalThis.fetch === interceptedFetch) globalThis.fetch = originalFetch;
+	};
+}
 function useCascadingGeo() {
 	const divisions = BANGLADESH_NATIONWIDE_HIERARCHY;
 	const initialDivision = divisions[0] || null;
@@ -65120,6 +65489,28 @@ function useCascadingGeo() {
 	const [discoveryStatus, setDiscoveryStatus] = (0, import_react.useState)(initialMouzas.length > 0 ? `Loaded ${initialMouzas.length} Mouzas for ${initialUpazila?.nameEn || "Nabinagar"} (Local Dataset).` : null);
 	const [geoSourceStatus, setGeoSourceStatus] = (0, import_react.useState)(initialMouzas.length > 0 ? "LOCAL_DATASET" : null);
 	const [discoveryError, setDiscoveryError] = (0, import_react.useState)(null);
+	const [debugLogs, setDebugLogs] = (0, import_react.useState)([]);
+	const [isDebugOverlayOpen, setIsDebugOverlayOpen] = (0, import_react.useState)(false);
+	const upazilaRequestSeqRef = (0, import_react.useRef)(0);
+	const appendDebugLog = (0, import_react.useCallback)((entry) => {
+		setDebugLogs((prev) => {
+			const recentDup = prev[0];
+			if (recentDup && recentDup.targetUrl === entry.targetUrl && recentDup.httpStatus === entry.httpStatus && recentDup.errorMessage === entry.errorMessage && Math.abs(Date.parse(entry.timestamp) - Date.parse(recentDup.timestamp)) < 1500) return prev;
+			return [entry, ...prev].slice(0, 20);
+		});
+		setIsDebugOverlayOpen(true);
+	}, []);
+	const clearDebugLogs = (0, import_react.useCallback)(() => {
+		setDebugLogs([]);
+	}, []);
+	(0, import_react.useEffect)(() => {
+		const restoreFetch = installEporchaFetchInterceptor(appendDebugLog);
+		const unsubscribeNative = geoDiscovery.onDebugError(appendDebugLog);
+		return () => {
+			restoreFetch();
+			unsubscribeNative();
+		};
+	}, [appendDebugLog]);
 	const activeDivision = (0, import_react.useMemo)(() => {
 		return divisions.find((d) => d.id === selectedDivisionId) || null;
 	}, [selectedDivisionId, divisions]);
@@ -65205,35 +65596,43 @@ function useCascadingGeo() {
 			setIsDiscovering(false);
 			return;
 		}
+		const requestSeq = ++upazilaRequestSeqRef.current;
 		setIsDiscovering(true);
 		setDiscoveryError(null);
 		setDiscoveryStatus(`${upzPrefix}Querying eporcha.tech API for Mouzas in ${upzName}...`);
 		try {
-			const summary = await geoDiscovery.queryMouzasFromPortalUrl(upzId, effectiveDistrictId);
+			const summary = await geoDiscovery.queryMouzasFromPortalUrl(upzId, effectiveDistrictId, authUpz?.bbsCode && authUpz?.districtBbsCode ? {
+				bbsCode: authUpz.bbsCode,
+				districtBbsCode: authUpz.districtBbsCode
+			} : void 0);
+			if (requestSeq !== upazilaRequestSeqRef.current) return;
 			const { fullMouzaList, allMouzaIds } = buildFullMouzaSelection(summary.mouzas, upzId);
 			setMouzas(fullMouzaList);
 			setSelectedMouzaIds(allMouzaIds);
 			setGeoSourceStatus(summary.sourceStatus);
 			setDiscoveryError(summary.errorMessage || null);
+			if (summary.debugDiagnostic) appendDebugLog(summary.debugDiagnostic);
 			if (summary.sourceStatus === "FAILED") setDiscoveryStatus(`${upzPrefix}Discovery failed for ${upzName}: ${summary.errorMessage || "Unable to query upstream source."}`);
 			else if (summary.totalFound > 0) {
 				const sourceLabel = summary.isLive ? "Live Portal Source" : "Local Dataset";
 				setDiscoveryStatus(`${upzPrefix}Found ${summary.totalFound} Mouzas for ${summary.upazilaNameEn || upzName} (${sourceLabel}). Selected ${allMouzaIds.length} Mouzas (100%).`);
 			} else setDiscoveryStatus(`${upzPrefix}No Mouza records found for ${upzName}.`);
 		} catch (err) {
+			if (requestSeq !== upazilaRequestSeqRef.current) return;
 			const msg = err instanceof Error ? err.message : String(err);
 			console.error("Mouza URL Discovery Failed:", err);
 			setGeoSourceStatus("FAILED");
 			setDiscoveryError(msg);
 			setDiscoveryStatus(`Failed to fetch Mouzas for ${upzName}: ${msg}`);
 		} finally {
-			setIsDiscovering(false);
+			if (requestSeq === upazilaRequestSeqRef.current) setIsDiscovering(false);
 		}
 	}, [
 		upazilas,
 		divisions,
 		selectedDistrictId,
-		buildFullMouzaSelection
+		buildFullMouzaSelection,
+		appendDebugLog
 	]);
 	const handleDistrictChange = (0, import_react.useCallback)(async (distId) => {
 		setSelectedDistrictIdState(distId);
@@ -65264,6 +65663,7 @@ function useCascadingGeo() {
 		try {
 			const upzSummary = await geoDiscovery.queryUpazilasFromPortalUrl(distId);
 			const discoveredUpazilas = upzSummary.upazilas;
+			if (upzSummary.debugDiagnostic) appendDebugLog(upzSummary.debugDiagnostic);
 			setUpazilas(discoveredUpazilas);
 			setGeoSourceStatus(upzSummary.sourceStatus);
 			setDiscoveryError(upzSummary.errorMessage || null);
@@ -65289,7 +65689,8 @@ function useCascadingGeo() {
 	}, [
 		districts,
 		divisions,
-		handleUpazilaChange
+		handleUpazilaChange,
+		appendDebugLog
 	]);
 	const handleDivisionChange = (0, import_react.useCallback)(async (divId) => {
 		setSelectedDivisionIdState(divId);
@@ -65458,6 +65859,10 @@ function useCascadingGeo() {
 		discoveryStatus,
 		geoSourceStatus,
 		discoveryError,
+		debugLogs,
+		isDebugOverlayOpen,
+		setIsDebugOverlayOpen,
+		clearDebugLogs,
 		activeDivision,
 		activeDistrict,
 		activeUpazila,
@@ -65483,6 +65888,132 @@ function useCascadingGeo() {
 		retryDiscovery
 	};
 }
+// src/components/GeoDebugLogOverlay.tsx
+var GeoDebugLogOverlay = ({ isOpen, logs, onClose, onClear }) => {
+	const [copied, setCopied] = (0, import_react.useState)(false);
+	if (!isOpen) return null;
+	const handleCopyAll = async () => {
+		try {
+			await navigator.clipboard.writeText(JSON.stringify(logs, null, 2));
+			setCopied(true);
+			setTimeout(() => setCopied(false), 1800);
+		} catch {}
+	};
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		role: "dialog",
+		"aria-modal": "true",
+		"aria-label": "eporcha.tech Discovery Debug Log",
+		className: "fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-2 sm:p-4",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "w-full max-w-3xl max-h-[88vh] bg-slate-900 border border-amber-500/40 rounded-2xl shadow-2xl flex flex-col overflow-hidden",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "px-4 py-3 border-b border-slate-800 bg-slate-950 flex flex-wrap items-center justify-between gap-2",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-center gap-2",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Bug, { className: "w-4 h-4 text-amber-400 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
+						className: "text-xs sm:text-sm font-semibold text-white",
+						children: "Debug Log — eporcha.tech Discovery Interceptor"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+						className: "text-[11px] text-slate-400",
+						children: [
+							"Temporary overlay capturing raw HTTP status, headers, and response body on discovery failures (",
+							logs.length,
+							" captured)"
+						]
+					})] })]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-center gap-2",
+					children: [logs.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						onClick: handleCopyAll,
+						className: "px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium flex items-center gap-1",
+						children: [copied ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, { className: "w-3.5 h-3.5 text-emerald-400" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Copy, { className: "w-3.5 h-3.5 text-amber-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: copied ? "Copied" : "Copy JSON" })]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						onClick: onClear,
+						className: "px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium flex items-center gap-1",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, { className: "w-3.5 h-3.5 text-rose-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Clear" })]
+					})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						onClick: onClose,
+						"aria-label": "Close Debug Log",
+						className: "px-2.5 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 hover:bg-amber-500/30 text-amber-200 text-[11px] font-semibold flex items-center gap-1",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Close" })]
+					})]
+				})]
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "p-3 sm:p-4 overflow-y-auto space-y-3 flex-1",
+				children: logs.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "py-10 text-center text-xs text-slate-400",
+					children: "No malformed or failed eporcha.tech discovery responses captured yet."
+				}) : logs.map((entry) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-2.5 text-xs",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center justify-between gap-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex flex-wrap items-center gap-1.5",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 font-mono text-[10px] font-semibold",
+									children: [
+										"HTTP ",
+										entry.httpStatus ?? "ERR",
+										entry.statusText ? ` ${entry.statusText}` : ""
+									]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300 font-mono text-[10px]",
+									children: entry.transport
+								})]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[10px] text-slate-500 font-mono",
+								children: entry.timestamp
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "text-amber-300 font-medium break-words",
+							children: entry.errorMessage
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "space-y-1 text-[11px] font-mono text-slate-300 break-all",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "text-slate-500",
+									children: "Target URL: "
+								}), entry.targetUrl] }),
+								entry.requestUrl !== entry.targetUrl && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "text-slate-500",
+									children: "Request URL: "
+								}), entry.requestUrl] }),
+								entry.finalUrl && entry.finalUrl !== entry.targetUrl && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "text-slate-500",
+									children: "Final URL: "
+								}), entry.finalUrl] })
+							]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1",
+							children: "Response Headers"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("pre", {
+							className: "p-2.5 rounded-lg bg-slate-900 border border-slate-800 text-[10px] font-mono text-emerald-300 overflow-x-auto max-h-36 whitespace-pre-wrap break-all",
+							children: Object.keys(entry.headers).length > 0 ? JSON.stringify(entry.headers, null, 2) : "(No response headers captured)"
+						})] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1",
+							children: [
+								"Raw Response Body (",
+								entry.rawBody.length,
+								" chars)"
+							]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("pre", {
+							className: "p-2.5 rounded-lg bg-slate-900 border border-slate-800 text-[10px] font-mono text-slate-200 overflow-x-auto max-h-48 whitespace-pre-wrap break-all",
+							children: entry.rawBody || "(Empty body)"
+						})] })
+					]
+				}, entry.id))
+			})]
+		})
+	});
+};
 // src/components/NationwideAreaSelection.tsx
 var CascadingDropdown = ({ label, options, selectedId, onIdSelected, isEnabled, isLoading }) => {
 	const [expanded, setExpanded] = (0, import_react.useState)(false);
@@ -65545,15 +66076,24 @@ var NationwideAreaSelection = ({ geo }) => {
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 					className: "text-[11px] text-slate-400 mt-0.5",
 					children: "Administrative Hierarchy Discovery (Division → District → Upazila → Mouza)"
-				})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "flex items-center gap-2",
-					children: geo.isDiscovering ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					children: [geo.debugLogs.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						onClick: () => geo.setIsDebugOverlayOpen(true),
+						className: "px-2.5 py-1 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/25 flex items-center gap-1",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Bug, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+							"Debug Log (",
+							geo.debugLogs.length,
+							")"
+						] })]
+					}), geo.isDiscovering ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "flex items-center gap-2 px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/20 text-[10px] text-emerald-400 font-medium",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, { className: "w-3 h-3 animate-spin" }), "Querying Portal"]
 					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 						className: `px-2.5 py-1 rounded border text-[10px] font-semibold ${geo.geoSourceStatus === "LIVE_SOURCE" ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300" : geo.geoSourceStatus === "FAILED" || geo.geoSourceStatus === "NOT_FOUND" ? "bg-amber-500/10 border-amber-500/30 text-amber-300" : "bg-slate-800 border-slate-700 text-slate-300"}`,
 						children: sourceBadgeLabel
-					})
+					})]
 				})]
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -65591,11 +66131,24 @@ var NationwideAreaSelection = ({ geo }) => {
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 						className: "text-xs font-medium",
 						children: geo.discoveryStatus
-					}), isFailureOrEmpty && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-						type: "button",
-						onClick: geo.retryDiscovery,
-						className: "mt-2 text-[10px] font-bold text-amber-400 flex items-center gap-1 hover:underline",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-3 h-3" }), " Retry Discovery"]
+					}), isFailureOrEmpty && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "mt-2 flex flex-wrap items-center gap-3",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							onClick: geo.retryDiscovery,
+							className: "text-[10px] font-bold text-amber-400 flex items-center gap-1 hover:underline",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-3 h-3" }), " Retry Discovery"]
+						}), geo.debugLogs.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							onClick: () => geo.setIsDebugOverlayOpen(true),
+							className: "text-[10px] font-bold text-rose-300 flex items-center gap-1 hover:underline",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Bug, { className: "w-3 h-3" }),
+								" Open Debug Log (",
+								geo.debugLogs.length,
+								")"
+							]
+						})]
 					})]
 				})]
 			}),
@@ -65678,6 +66231,12 @@ var NationwideAreaSelection = ({ geo }) => {
 						]
 					})]
 				})]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(GeoDebugLogOverlay, {
+				isOpen: geo.isDebugOverlayOpen,
+				logs: geo.debugLogs,
+				onClose: () => geo.setIsDebugOverlayOpen(false),
+				onClear: geo.clearDebugLogs
 			})
 		]
 	});

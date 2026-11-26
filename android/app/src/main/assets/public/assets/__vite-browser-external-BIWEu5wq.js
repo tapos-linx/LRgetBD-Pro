@@ -1,4 +1,4 @@
-import { t as __commonJSMin } from "./index-x2VlNy_i.js";
+import { t as __commonJSMin } from "./index-BJKKjNbb.js";
 // __vite-browser-external
 var require___vite_browser_external = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	module.exports = {};

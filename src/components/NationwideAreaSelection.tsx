@@ -5,8 +5,10 @@ import {
   AlertCircle,
   CheckCircle2,
   RefreshCw,
+  Bug,
 } from 'lucide-react';
 import { UseCascadingGeoReturn } from '../hooks/useCascadingGeo';
+import { GeoDebugLogOverlay } from './GeoDebugLogOverlay';
 
 interface CascadingDropdownProps {
   label: string;
@@ -110,6 +112,16 @@ export const NationwideAreaSelection: React.FC<NationwideAreaSelectionProps> = (
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {geo.debugLogs.length > 0 && (
+            <button
+              type="button"
+              onClick={() => geo.setIsDebugOverlayOpen(true)}
+              className="px-2.5 py-1 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/25 flex items-center gap-1"
+            >
+              <Bug className="w-3 h-3" />
+              <span>Debug Log ({geo.debugLogs.length})</span>
+            </button>
+          )}
           {geo.isDiscovering ? (
             <div className="flex items-center gap-2 px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/20 text-[10px] text-emerald-400 font-medium">
               <Loader2 className="w-3 h-3 animate-spin" />
@@ -177,13 +189,24 @@ export const NationwideAreaSelection: React.FC<NationwideAreaSelectionProps> = (
           <div className="flex-1">
             <p className="text-xs font-medium">{geo.discoveryStatus}</p>
             {isFailureOrEmpty && (
-              <button
-                type="button"
-                onClick={geo.retryDiscovery}
-                className="mt-2 text-[10px] font-bold text-amber-400 flex items-center gap-1 hover:underline"
-              >
-                <RefreshCw className="w-3 h-3" /> Retry Discovery
-              </button>
+              <div className="mt-2 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={geo.retryDiscovery}
+                  className="text-[10px] font-bold text-amber-400 flex items-center gap-1 hover:underline"
+                >
+                  <RefreshCw className="w-3 h-3" /> Retry Discovery
+                </button>
+                {geo.debugLogs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => geo.setIsDebugOverlayOpen(true)}
+                    className="text-[10px] font-bold text-rose-300 flex items-center gap-1 hover:underline"
+                  >
+                    <Bug className="w-3 h-3" /> Open Debug Log ({geo.debugLogs.length})
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -239,6 +262,13 @@ export const NationwideAreaSelection: React.FC<NationwideAreaSelectionProps> = (
           </div>
         </div>
       )}
+
+      <GeoDebugLogOverlay
+        isOpen={geo.isDebugOverlayOpen}
+        logs={geo.debugLogs}
+        onClose={() => geo.setIsDebugOverlayOpen(false)}
+        onClear={geo.clearDebugLogs}
+      />
     </div>
   );
 };

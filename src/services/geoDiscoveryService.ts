@@ -1,6 +1,7 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import {
   DistrictNode,
+  GeoFetchDebugEntry,
   GeoSourceStatus,
   UpazilaNode,
   MouzaNode,
@@ -36,6 +37,7 @@ export interface DiscoveredMouzaSummary {
   isLive: boolean;
   retrievedAt: string;
   errorMessage?: string;
+  debugDiagnostic?: GeoFetchDebugEntry;
 }
 
 export interface DiscoveredUpazilaSummary {
@@ -49,6 +51,17 @@ export interface DiscoveredUpazilaSummary {
   isLive: boolean;
   retrievedAt: string;
   errorMessage?: string;
+  debugDiagnostic?: GeoFetchDebugEntry;
+}
+
+export class GeoDiscoveryFetchError extends Error {
+  public readonly debugEntry: GeoFetchDebugEntry;
+
+  constructor(message: string, debugEntry: GeoFetchDebugEntry) {
+    super(message);
+    this.name = 'GeoDiscoveryFetchError';
+    this.debugEntry = debugEntry;
+  }
 }
 
 function formatPortalNameEn(raw: string): string {
@@ -95,6 +108,54 @@ const NATIVE_PORTAL_HEADERS: Record<string, string> = {
  */
 export class GeoDiscoveryService {
   private baseUrl = 'https://eporcha.tech/api';
+  private liveUpazilaBbsCache = new Map<string, UpazilaBbsRecord>();
+  private debugListeners = new Set<(entry: GeoFetchDebugEntry) => void>();
+
+  public onDebugError(listener: (entry: GeoFetchDebugEntry) => void): () => void {
+    this.debugListeners.add(listener);
+    return () => {
+      this.debugListeners.delete(listener);
+    };
+  }
+
+  private emitDebugEntry(entry: GeoFetchDebugEntry): void {
+    for (const listener of this.debugListeners) {
+      try {
+        listener(entry);
+      } catch {
+        // Ignore listener failure
+      }
+    }
+  }
+
+  private formatRawBodySnippet(raw: unknown): string {
+    if (raw === null || raw === undefined) return '';
+    const str = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
+    return str.length > 4000 ? `${str.slice(0, 4000)}\n... [truncated]` : str;
+  }
+
+  private extractFetchHeaders(response: Response | undefined): Record<string, string> {
+    const out: Record<string, string> = {};
+    try {
+      const hdrs = (response as unknown as { headers?: { entries?: () => Iterable<[string, string]> } })?.headers;
+      if (hdrs && typeof hdrs.entries === 'function') {
+        for (const [k, v] of hdrs.entries()) {
+          out[k] = v;
+        }
+      }
+    } catch {
+      // Ignore mock header read failures
+    }
+    return out;
+  }
+
+  private cacheDiscoveredUpazilaBbs(
+    districtId: string,
+    upazilaId: string,
+    record: UpazilaBbsRecord
+  ): void {
+    this.liveUpazilaBbsCache.set(`${districtId}::${upazilaId}`, record);
+  }
 
   private parseJsonValue(raw: unknown): unknown {
     if (typeof raw === 'string') {
@@ -120,24 +181,51 @@ export class GeoDiscoveryService {
     return raw;
   }
 
-  private async safeParseJson(response: Response): Promise<unknown> {
+  private async safeParseJsonWithRaw(
+    response: Response
+  ): Promise<{ parsed?: unknown; rawBody: string; error?: string }> {
     if (!response) {
-      throw new Error('Missing HTTP response object');
+      return { rawBody: '', error: 'Missing HTTP response object' };
     }
 
-    // Prefer .text() when implemented so HTML/empty bodies are caught prior to JSON.parse
     if (typeof (response as { text?: unknown }).text === 'function') {
       const text = await response.text();
-      return this.parseJsonValue(text);
+      const rawBody = this.formatRawBodySnippet(text);
+      try {
+        return { parsed: this.parseJsonValue(text), rawBody };
+      } catch (err) {
+        return {
+          rawBody,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
     }
 
-    // Support test mocks or response wrappers that only implement .json()
     if (typeof (response as { json?: unknown }).json === 'function') {
-      const parsed = await response.json();
-      return this.parseJsonValue(parsed);
+      const jsonVal = await response.json();
+      const rawBody = this.formatRawBodySnippet(jsonVal);
+      try {
+        return { parsed: this.parseJsonValue(jsonVal), rawBody };
+      } catch (err) {
+        return {
+          rawBody,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
     }
 
-    throw new Error('Response object does not implement text() or json()');
+    return {
+      rawBody: '',
+      error: 'Response object does not implement text() or json()',
+    };
+  }
+
+  private createDebugEntry(params: Omit<GeoFetchDebugEntry, 'id' | 'timestamp'>): GeoFetchDebugEntry {
+    return {
+      id: `dbg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      timestamp: new Date().toISOString(),
+      ...params,
+    };
   }
 
   /**
@@ -145,32 +233,134 @@ export class GeoDiscoveryService {
    * - Inside Capacitor Android/iOS APK: calls CapacitorHttp.get() directly to avoid hitting
    *   https://localhost/api/eporcha-proxy (which does not exist in the packaged APK and serves index.html).
    * - In Web browser / Express relay / tests: calls `/api/eporcha-proxy?url=...`.
+   * Captures raw response body, headers, and status code on every failure or malformed JSON response.
    */
   private async fetchPortalJson(targetPortalUrl: string): Promise<unknown> {
     if (isNativeCapacitorRuntime()) {
-      const nativeRes = await CapacitorHttp.get({
-        url: targetPortalUrl,
-        headers: NATIVE_PORTAL_HEADERS,
-        connectTimeout: 10000,
-        readTimeout: 10000,
-      });
+      let nativeRes: Awaited<ReturnType<typeof CapacitorHttp.get>> | undefined;
+      try {
+        nativeRes = await CapacitorHttp.get({
+          url: targetPortalUrl,
+          headers: NATIVE_PORTAL_HEADERS,
+          connectTimeout: 10000,
+          readTimeout: 10000,
+        });
+      } catch (err) {
+        const errorMessage = err instanceof Error ? err.message : String(err);
+        const debugEntry = this.createDebugEntry({
+          transport: 'CAPACITOR_NATIVE_HTTP',
+          targetUrl: targetPortalUrl,
+          requestUrl: targetPortalUrl,
+          httpStatus: 0,
+          headers: {},
+          rawBody: '',
+          errorMessage,
+        });
+        this.emitDebugEntry(debugEntry);
+        throw new GeoDiscoveryFetchError(errorMessage, debugEntry);
+      }
+
+      const rawBody = this.formatRawBodySnippet(nativeRes?.data);
+      const headers = (nativeRes?.headers || {}) as Record<string, string>;
 
       if (!nativeRes || nativeRes.status < 200 || nativeRes.status >= 300) {
-        throw new Error(
-          `Upstream HTTP ${nativeRes?.status ?? 'unknown'} while querying portal`
-        );
+        const msg = `Upstream HTTP ${nativeRes?.status ?? 'unknown'} while querying portal`;
+        const debugEntry = this.createDebugEntry({
+          transport: 'CAPACITOR_NATIVE_HTTP',
+          targetUrl: targetPortalUrl,
+          requestUrl: targetPortalUrl,
+          finalUrl: nativeRes?.url,
+          httpStatus: nativeRes?.status ?? null,
+          headers,
+          rawBody,
+          errorMessage: msg,
+        });
+        this.emitDebugEntry(debugEntry);
+        throw new GeoDiscoveryFetchError(msg, debugEntry);
       }
-      return this.parseJsonValue(nativeRes.data);
+
+      try {
+        return this.parseJsonValue(nativeRes.data);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const debugEntry = this.createDebugEntry({
+          transport: 'CAPACITOR_NATIVE_HTTP',
+          targetUrl: targetPortalUrl,
+          requestUrl: targetPortalUrl,
+          finalUrl: nativeRes.url,
+          httpStatus: nativeRes.status,
+          headers,
+          rawBody,
+          errorMessage: msg,
+        });
+        this.emitDebugEntry(debugEntry);
+        throw new GeoDiscoveryFetchError(msg, debugEntry);
+      }
     }
 
     const proxyUrl = `/api/eporcha-proxy?url=${encodeURIComponent(targetPortalUrl)}`;
-    const response = await fetch(proxyUrl);
-    if (!response || !response.ok) {
-      throw new Error(
-        `Upstream HTTP ${response?.status ?? 'unknown'} while querying portal`
-      );
+    let response: Response;
+    try {
+      response = await fetch(proxyUrl);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const debugEntry = this.createDebugEntry({
+        transport: 'FETCH_PROXY',
+        targetUrl: targetPortalUrl,
+        requestUrl: proxyUrl,
+        httpStatus: 0,
+        headers: {},
+        rawBody: '',
+        errorMessage: msg,
+      });
+      this.emitDebugEntry(debugEntry);
+      throw new GeoDiscoveryFetchError(msg, debugEntry);
     }
-    return this.safeParseJson(response);
+
+    const headers = this.extractFetchHeaders(response);
+    if (!response || !response.ok) {
+      let rawBody = '';
+      try {
+        if (response && typeof (response as { text?: unknown }).text === 'function') {
+          rawBody = this.formatRawBodySnippet(await response.text());
+        }
+      } catch {
+        // Ignore body read error on failed response
+      }
+      const msg = `Upstream HTTP ${response?.status ?? 'unknown'} while querying portal`;
+      const debugEntry = this.createDebugEntry({
+        transport: 'FETCH_PROXY',
+        targetUrl: targetPortalUrl,
+        requestUrl: proxyUrl,
+        finalUrl: response?.url,
+        httpStatus: response?.status ?? null,
+        statusText: response?.statusText,
+        headers,
+        rawBody,
+        errorMessage: msg,
+      });
+      this.emitDebugEntry(debugEntry);
+      throw new GeoDiscoveryFetchError(msg, debugEntry);
+    }
+
+    const parsedOutcome = await this.safeParseJsonWithRaw(response);
+    if (parsedOutcome.error) {
+      const debugEntry = this.createDebugEntry({
+        transport: 'FETCH_PROXY',
+        targetUrl: targetPortalUrl,
+        requestUrl: proxyUrl,
+        finalUrl: response.url,
+        httpStatus: response.status ?? 200,
+        statusText: response.statusText,
+        headers,
+        rawBody: parsedOutcome.rawBody,
+        errorMessage: parsedOutcome.error,
+      });
+      this.emitDebugEntry(debugEntry);
+      throw new GeoDiscoveryFetchError(parsedOutcome.error, debugEntry);
+    }
+
+    return parsedOutcome.parsed;
   }
 
   private findAuthoritativeDivision(divisionId: string) {
@@ -245,6 +435,14 @@ export class GeoDiscoveryService {
     const cleanUpz = normalizeLookupKey(cleanUpzRaw);
     if (!cleanUpz) return null;
 
+    // Check live discovered BBS cache scoped strictly by (districtId, upazilaId)
+    if (districtId && districtId.trim() !== '') {
+      const cached = this.liveUpazilaBbsCache.get(`${districtId}::${upazilaId}`);
+      if (cached) {
+        return cached;
+      }
+    }
+
     const upzList = bangladeshUpazilas as UpazilaBbsRecord[];
 
     // Strict parent district scoping whenever districtId is provided
@@ -286,7 +484,20 @@ export class GeoDiscoveryService {
           normalizeLookupKey(u.NAME_EN) === cleanUpz ||
           String(u.BBS_CODE).trim() === cleanUpzRaw
       );
-      return exactWithinDist || null;
+      if (exactWithinDist) {
+        return exactWithinDist;
+      }
+
+      // Handle common Bengali romanization variance (e.g. Bancharampur <-> Banchharampur) ONLY within same parent District
+      const romanizedKey = cleanUpz.replace(/chh/g, 'ch');
+      const romanizedWithinDist = distMatches.filter(
+        (u) => normalizeLookupKey(u.NAME_EN).replace(/chh/g, 'ch') === romanizedKey
+      );
+      if (romanizedWithinDist.length === 1) {
+        return romanizedWithinDist[0];
+      }
+
+      return null;
     }
 
     // Unscoped lookup (districtId omitted): match ONLY exact unique name across districts
@@ -398,6 +609,7 @@ export class GeoDiscoveryService {
       : `${this.baseUrl}/get-upazilas?district_id=${encodeURIComponent(cleanId)}`;
 
     let lastError: string | undefined;
+    let lastDebugDiagnostic: GeoFetchDebugEntry | undefined;
 
     try {
       const json = await this.fetchPortalJson(targetPortalUrl);
@@ -460,13 +672,37 @@ export class GeoDiscoveryService {
           }
           seenIds.add(id);
 
-          upazilas.push({
+          const resolvedUpzBbs =
+            u.BBS_CODE !== undefined ? String(u.BBS_CODE).trim() : undefined;
+          const resolvedDistBbs =
+            u.DISTRICT_BBS_CODE !== undefined
+              ? String(u.DISTRICT_BBS_CODE).trim()
+              : distCode || undefined;
+
+          const node: UpazilaNode = {
             id,
             nameEn: isNabinagar ? 'Nabinagar' : formattedEn,
             nameBn: isNabinagar ? 'নবীনগর' : String(rawNameBn).trim(),
             eporchaSlug: isNabinagar ? 'nabinagar' : upzSlug,
+            bbsCode: resolvedUpzBbs,
+            districtBbsCode: resolvedDistBbs,
             mouzas: isNabinagar ? [...NABINAGAR_176_MOUZAS] : [],
-          });
+          };
+
+          if (resolvedUpzBbs && resolvedDistBbs) {
+            this.cacheDiscoveredUpazilaBbs(districtId, id, {
+              ID: Number(u.ID) || 0,
+              NAME: node.nameBn,
+              NAME_EN: node.nameEn,
+              BBS_CODE: resolvedUpzBbs,
+              DIVISION_BBS_CODE: String(u.DIVISION_BBS_CODE || ''),
+              DISTRICT_BBS_CODE: resolvedDistBbs,
+              DISTRICT_NAME: String(u.DISTRICT_NAME || authDist?.nameBn || ''),
+              DISTRICT_NAME_EN: String(u.DISTRICT_NAME_EN || authDist?.nameEn || ''),
+            });
+          }
+
+          upazilas.push(node);
         }
 
         if (upazilas.length > 0) {
@@ -493,6 +729,9 @@ export class GeoDiscoveryService {
       }
       lastError = `Portal returned 0 Upazilas for district ${authDist?.nameEn || cleanId}`;
     } catch (error) {
+      if (error instanceof GeoDiscoveryFetchError) {
+        lastDebugDiagnostic = error.debugEntry;
+      }
       lastError = error instanceof Error ? error.message : String(error);
       console.warn('Primary Upazila URL discovery error:', error);
     }
@@ -509,6 +748,7 @@ export class GeoDiscoveryService {
         isLive: false,
         retrievedAt,
         errorMessage: lastError,
+        debugDiagnostic: lastDebugDiagnostic,
       };
     }
 
@@ -523,6 +763,7 @@ export class GeoDiscoveryService {
       isLive: false,
       retrievedAt,
       errorMessage: lastError || `No Upazilas found for ${cleanId}`,
+      debugDiagnostic: lastDebugDiagnostic,
     };
   }
 
@@ -542,11 +783,26 @@ export class GeoDiscoveryService {
    */
   async queryMouzasFromPortalUrl(
     upazilaId: string,
-    districtId?: string | null
+    districtId?: string | null,
+    bbsHint?: { bbsCode?: string; districtBbsCode?: string }
   ): Promise<DiscoveredMouzaSummary> {
     const cleanId = upazilaId.replace(/^upz-/, '');
     const retrievedAt = new Date().toISOString();
-    const bbsMatch = this.findUpazilaBbs(upazilaId, districtId);
+    const datasetBbsMatch = this.findUpazilaBbs(upazilaId, districtId);
+    const bbsMatch: UpazilaBbsRecord | null =
+      datasetBbsMatch ||
+      (bbsHint?.bbsCode && bbsHint?.districtBbsCode
+        ? {
+            ID: 0,
+            NAME: cleanId,
+            NAME_EN: cleanId,
+            BBS_CODE: bbsHint.bbsCode,
+            DIVISION_BBS_CODE: '',
+            DISTRICT_BBS_CODE: bbsHint.districtBbsCode,
+            DISTRICT_NAME: districtId || '',
+            DISTRICT_NAME_EN: districtId || '',
+          }
+        : null);
 
     if (
       districtId &&
@@ -573,6 +829,7 @@ export class GeoDiscoveryService {
       : `${this.baseUrl}/get-mouzas?upazila_id=${encodeURIComponent(cleanId)}`;
 
     let lastError: string | undefined;
+    let lastDebugDiagnostic: GeoFetchDebugEntry | undefined;
 
     try {
       const json = await this.fetchPortalJson(targetPortalUrl);
@@ -681,6 +938,9 @@ export class GeoDiscoveryService {
       }
       lastError = `Portal returned 0 valid Mouzas for ${bbsMatch?.NAME_EN || cleanId}`;
     } catch (error) {
+      if (error instanceof GeoDiscoveryFetchError) {
+        lastDebugDiagnostic = error.debugEntry;
+      }
       lastError = error instanceof Error ? error.message : String(error);
       console.warn('Primary eporcha.tech URL query failed:', error);
     }
@@ -699,6 +959,7 @@ export class GeoDiscoveryService {
         isLive: false,
         retrievedAt,
         errorMessage: lastError,
+        debugDiagnostic: lastDebugDiagnostic,
       };
     }
 
@@ -713,6 +974,7 @@ export class GeoDiscoveryService {
       isLive: false,
       retrievedAt,
       errorMessage: lastError || `No Mouzas found for ${cleanId}`,
+      debugDiagnostic: lastDebugDiagnostic,
     };
   }
 }

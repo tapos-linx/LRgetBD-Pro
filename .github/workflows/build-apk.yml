@@ -209,9 +209,18 @@ jobs:
             "- **SHA-256:** \`${SHA_HASH}\`")
 
           if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh api \
+              --method PATCH \
+              "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" \
+              -f "sha=${GITHUB_SHA}" \
+              -F "force=true" || \
+            gh api \
+              --method POST \
+              "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f "ref=refs/tags/${TAG}" \
+              -f "sha=${GITHUB_SHA}"
             gh release edit "$TAG" \
               --repo "${GITHUB_REPOSITORY}" \
-              --target "${GITHUB_SHA}" \
               --title "LRgetBD-Pro Latest Debug APK (v2.1.0)" \
               --notes "$NOTES" \
               --prerelease
