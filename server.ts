@@ -122,10 +122,16 @@ async function startServer() {
 
   // Authentic Server-Side Relay for https://eporcha.tech (bypasses browser CORS without fabricating any data)
   app.all('/api/eporcha-proxy', async (req, res) => {
-    const targetUrl = (req.query.url as string) || (req.body && req.body.url);
+    let targetUrl = (req.query.url as string) || (req.body && req.body.url);
     if (!targetUrl || typeof targetUrl !== 'string') {
       res.status(400).json({ error: 'Missing required query parameter: url' });
       return;
+    }
+
+    try {
+      targetUrl = decodeURIComponent(targetUrl);
+    } catch {
+      // Keep as is if decode fails
     }
 
     let parsed: URL;
@@ -175,7 +181,8 @@ async function startServer() {
           'User-Agent':
             'Mozilla/5.0 (Linux; Android 16; CPH2689) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
           Accept:
-            'application/pdf,application/json,text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'application/json, text/plain, application/pdf, text/html, application/xhtml+xml, application/xml;q=0.9,*/*;q=0.8',
+          'X-Requested-With': 'XMLHttpRequest',
           'Accept-Language': 'bn-BD,bn;q=0.9,en-US;q=0.8,en;q=0.7',
           Referer: 'https://eporcha.tech/',
           Origin: 'https://eporcha.tech',

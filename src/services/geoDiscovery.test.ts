@@ -5,6 +5,7 @@ import { geoDb } from './geographicDbService';
 import { batchMouzasForQueue, evaluateWorkWindowStatus, createInitialConcurrencyTelemetry, evaluateAutoConcurrencyStep, computeLatencyTrendWindow, createInitialSmartPauseState, evaluateSmartPauseStep, applyTaskRetryBudgetPolicy, retryFailedTasks } from './queueEngine';
 import { installEporchaFetchInterceptor } from '../hooks/useCascadingGeo';
 import { GeoFetchDebugEntry, MouzaNode, SmartSchedulerConfig, ProxyConfig, QueueTask, SmartPauseConfig } from '../types/land';
+import { buildEporchaTargetUrl } from '../data/geoHierarchy';
 
 // Mock the global fetch
 global.fetch = vi.fn();
@@ -894,5 +895,57 @@ describe('Phase 4-7: Nationwide Geographic Discovery & Batching', () => {
         });
       }
     }
+  });
+
+  it('Scenario 21: Ensures Bengali mouza names and query parameters are single-encoded without double-encoding (%25)', () => {
+    const mouza: MouzaNode = {
+      id: 'mz-dhon',
+      jlNo: '45',
+      nameEn: 'Dhonpatikhola',
+      nameBn: 'ধনপতিখোলা',
+      unionNameEn: 'Union',
+      unionNameBn: 'ইউনিয়ন',
+      availableSurveys: ['RS'],
+      estimatedKhatians: 50,
+      estimatedDags: 100,
+      mapSheets: [1],
+    };
+    const targetUrl = buildEporchaTargetUrl({
+      endpointType: 'mouza-vittik-khatian',
+      divisionSlug: 'chattogram',
+      districtSlug: 'cumilla',
+      upazilaSlug: 'muradnagar',
+      mouza,
+      surveyType: 'RS',
+      bookStyle: { layout: 'new', colorMode: 'color' },
+    });
+    expect(targetUrl).not.toContain('%25');
+    expect(targetUrl).toContain('mouza=dhonpatikhola');
+  });
+
+  it('Scenario 22: Parses __NEXT_DATA__ embedded JSON from HTML fallback response gracefully', async () => {
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+    const htmlWithNextData = `
+      <!DOCTYPE html>
+      <html>
+        <head><title>Next.js Page</title></head>
+        <body>
+          <script id="__NEXT_DATA__" type="application/json">
+            {"props":{"pageProps":{"mouzas":[{"jl_no":"12","name_en":"Test","name_bn":"টেস্ট"}]}}}
+          </script>
+        </body>
+      </html>
+    `;
+    (fetch as any).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'text/html' }),
+      text: () => Promise.resolve(htmlWithNextData),
+    });
+
+    const res = await (geoDiscovery as any).fetchPortalJson('https://eporcha.tech/api/test');
+    expect(res).toBeDefined();
+    expect(res.mouzas).toHaveLength(1);
+    expect(res.mouzas[0].name_en).toBe('Test');
   });
 });

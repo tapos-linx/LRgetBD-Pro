@@ -194,7 +194,8 @@ export function buildEporchaTargetUrl(params: {
     query.set('download', 'full_dag_book_pdf');
   } else if (
     (params.endpointType === 'survey-khatian' || params.endpointType === 'namjari-khatian') &&
-    params.khatianNo
+    params.khatianNo &&
+    params.khatianNo.toUpperCase() !== 'ALL'
   ) {
     query.set('khatian_no', params.khatianNo);
   } else if (params.endpointType === 'mouza-map') {
@@ -244,8 +245,10 @@ export function generateTasksForMouzasAndEndpoints(params: {
 
       for (const survey of effectiveSurveys) {
         const khatianTag =
-          ep === 'survey-khatian' || ep === 'namjari-khatian'
-            ? params.khatianNo || 'ALL'
+          (ep === 'survey-khatian' || ep === 'namjari-khatian') &&
+          params.khatianNo &&
+          params.khatianNo.toUpperCase() !== 'ALL'
+            ? params.khatianNo
             : undefined;
         const mapSheetTag = ep === 'mouza-map' ? params.mapSheetNo || 1 : undefined;
         const styleTag =

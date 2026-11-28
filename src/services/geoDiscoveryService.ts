@@ -219,7 +219,21 @@ export class GeoDiscoveryService {
       }
       const lower = trimmed.toLowerCase();
       if (trimmed.startsWith('<') || lower.startsWith('<!doctype')) {
-        throw new Error('Upstream response is HTML instead of JSON');
+        try {
+          const match = trimmed.match(
+            /<script\b[^>]*id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i
+          );
+          if (match && match[1]) {
+            const parsed = JSON.parse(match[1]);
+            return parsed?.props?.pageProps ?? parsed;
+          }
+        } catch {
+          // ignore Next.js parse error
+        }
+        if (/cloudflare|just a moment|access denied|challenge/i.test(trimmed)) {
+          throw new Error('Upstream response is HTML instead of JSON (Rate Limited / Cloudflare Challenge)');
+        }
+        throw new Error('Upstream response is HTML instead of JSON (Invalid Query / HTML Fallback)');
       }
       try {
         return JSON.parse(trimmed);
@@ -552,7 +566,14 @@ export class GeoDiscoveryService {
       }
     }
 
-    const proxyUrl = `/api/eporcha-proxy?url=${encodeURIComponent(targetPortalUrl)}`;
+    const safeTargetPortalUrl = (() => {
+      try {
+        return decodeURIComponent(targetPortalUrl);
+      } catch {
+        return targetPortalUrl;
+      }
+    })();
+    const proxyUrl = `/api/eporcha-proxy?url=${encodeURIComponent(safeTargetPortalUrl)}`;
     let response: Response;
     try {
       response = await fetch(proxyUrl);

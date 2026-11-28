@@ -142,11 +142,18 @@ export async function fetchFromEporchaTech(
 
   // 2. Web / Relay Transport Paths
   let requestUrl = task.targetUrl;
+  const safeTargetUrl = (() => {
+    try {
+      return decodeURIComponent(task.targetUrl);
+    } catch {
+      return task.targetUrl;
+    }
+  })();
   if (activeTransport === 'SERVER_EXPRESS_RELAY') {
-    requestUrl = `/api/eporcha-proxy?url=${encodeURIComponent(task.targetUrl)}`;
+    requestUrl = `/api/eporcha-proxy?url=${encodeURIComponent(safeTargetUrl)}`;
   } else if (activeTransport === 'TERMUX_LOCAL_PROXY') {
     const base = proxyConfig.termuxProxyUrl.trim() || 'http://127.0.0.1:8787/proxy?url=';
-    requestUrl = `${base}${encodeURIComponent(task.targetUrl)}`;
+    requestUrl = `${base}${encodeURIComponent(safeTargetUrl)}`;
   } else if (activeTransport === 'CLOUDFLARE_WORKER_PROXY') {
     const base = proxyConfig.customCloudflareProxyUrl.trim();
     if (!base) {
@@ -158,7 +165,7 @@ export async function fetchFromEporchaTech(
           'Cloudflare Worker Proxy URL is not configured. Enter a Worker URL or switch to Server Express Relay / Android APK.',
       };
     }
-    requestUrl = `${base}${encodeURIComponent(task.targetUrl)}`;
+    requestUrl = `${base}${encodeURIComponent(safeTargetUrl)}`;
   }
 
   try {
@@ -331,7 +338,14 @@ export async function extractPdfUrl(
         ? nativeRes.data
         : JSON.stringify(nativeRes.data ?? '');
   } else {
-    const proxyUrl = `/api/eporcha-proxy?url=${encodeURIComponent(portalPageUrl)}`;
+    const safePortalUrl = (() => {
+      try {
+        return decodeURIComponent(portalPageUrl);
+      } catch {
+        return portalPageUrl;
+      }
+    })();
+    const proxyUrl = `/api/eporcha-proxy?url=${encodeURIComponent(safePortalUrl)}`;
     const response = await fetch(proxyUrl);
     if (!response.ok) {
       throw new Error(`eporcha.tech HTML fetch failed: HTTP ${response.status}`);

@@ -346,6 +346,29 @@ export interface UnresolvedInheritanceItem {
   sourceUrl?: string;
 }
 
+export interface AutoMatchOptions {
+  similarityThreshold?: number; // defaults to 90 (> 90% similarity)
+  selectedGroupKeys?: string[];
+  enableAutoMatch?: boolean;
+}
+
+export interface AutoMatchEvaluationSummary {
+  totalEvaluated: number;
+  autoMatchedCount: number;
+  promotedToConfirmedCount: number;
+  confirmedCount: number;
+  partialCount: number;
+  unresolvedCount: number;
+  thresholdApplied: number;
+}
+
+export interface AutoMatchExecutionResult {
+  categorizedResults: CategorizedInheritanceResults;
+  summary: AutoMatchEvaluationSummary;
+  confirmedMatches: InheritanceMatchResult[];
+  feedbackMessage: string;
+}
+
 export interface CategorizedInheritanceResults {
   confirmedMatches: InheritanceMatchResult[];
   partialMatches: InheritanceMatchResult[];
@@ -359,6 +382,7 @@ export interface CategorizedInheritanceResults {
     groupedCount: number;
     evaluatedHeirs: number;
     evaluatedRecords: number;
+    autoMatchedCount?: number;
   };
 }
 

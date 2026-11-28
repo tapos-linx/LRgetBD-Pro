@@ -23,7 +23,13 @@ function resolveTargetPortalUrl(requestUrl: string): string {
     if (requestUrl.includes('/api/eporcha-proxy')) {
       const parsed = new URL(requestUrl, 'https://localhost');
       const target = parsed.searchParams.get('url');
-      if (target) return target;
+      if (target) {
+        try {
+          return decodeURIComponent(target);
+        } catch {
+          return target;
+        }
+      }
     }
   } catch {
     // Fall back to raw requestUrl
@@ -114,7 +120,36 @@ export function installEporchaFetchInterceptor(
         } else if (!trimmed) {
           detectedError = 'Empty upstream response body';
         } else if (trimmed.startsWith('<') || lower.startsWith('<!doctype')) {
-          detectedError = 'Upstream response is HTML instead of JSON';
+          const nextDataMatch = trimmed.match(
+            /<script\b[^>]*id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i
+          );
+          let hasValidNextData = false;
+          if (nextDataMatch && nextDataMatch[1]) {
+            try {
+              const parsed = JSON.parse(nextDataMatch[1]);
+              const extracted = parsed?.props?.pageProps ?? parsed;
+              if (extracted && (typeof extracted !== 'object' || Object.keys(extracted).length > 0)) {
+                hasValidNextData = true;
+              }
+            } catch {
+              // Ignore parse error and proceed to error classification
+            }
+          }
+
+          if (!hasValidNextData) {
+            const isCloudflareOrChallenge =
+              lower.includes('cf-browser-verification') ||
+              lower.includes('cloudflare') ||
+              lower.includes('challenge') ||
+              lower.includes('just a moment') ||
+              lower.includes('ddos-guard') ||
+              lower.includes('ray id:') ||
+              response.status === 403 ||
+              response.status === 429;
+            detectedError = isCloudflareOrChallenge
+              ? 'Upstream response is HTML instead of JSON (Rate Limited / Cloudflare Challenge)'
+              : 'Upstream response is HTML instead of JSON (Invalid Query / HTML Fallback)';
+          }
         } else {
           try {
             JSON.parse(trimmed);

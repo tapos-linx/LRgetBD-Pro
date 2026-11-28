@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
+  CheckCheck,
   CheckCircle2,
   Download,
   ExternalLink,
@@ -17,6 +18,7 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
@@ -45,7 +47,7 @@ import {
   triggerMatchExportDownload,
 } from '../services/inheritanceMatchService';
 
-type DashboardCategoryTab = 'CONFIRMED' | 'PARTIAL' | 'UNRESOLVED';
+export type DashboardCategoryTab = 'CONFIRMED' | 'PARTIAL' | 'UNRESOLVED';
 
 const NameDiffTokens: React.FC<{
   segments: NameDiffSegment[];
@@ -119,25 +121,38 @@ export interface MatchesDashboardProps {
   categorizedResults: CategorizedInheritanceResults;
   flaggedIds: string[];
   removedCount: number;
+  initialTab?: DashboardCategoryTab;
   onToggleFlagRecord: (id: string, label: string) => string;
   onRemoveRecord: (id: string, label: string) => string;
   onRestoreRemovedRecords: () => number;
   onOpenLibrary: () => void;
   onOpenUpload: () => void;
+  onRunAutoMatch?: () => void;
+  isAutoMatchActive?: boolean;
 }
 
 export const MatchesDashboard: React.FC<MatchesDashboardProps> = ({
   categorizedResults,
   flaggedIds,
   removedCount,
+  initialTab,
   onToggleFlagRecord,
   onRemoveRecord,
   onRestoreRemovedRecords,
   onOpenLibrary,
   onOpenUpload,
+  onRunAutoMatch,
+  isAutoMatchActive = true,
 }) => {
-  const [activeTab, setActiveTab] =
-    useState<DashboardCategoryTab>('CONFIRMED');
+  const [activeTab, setActiveTab] = useState<DashboardCategoryTab>(
+    initialTab || 'CONFIRMED'
+  );
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
   const [resultsDisplayMode, setResultsDisplayMode] = useState<
     'TABLE' | 'GROUPED'
   >('TABLE');
@@ -522,6 +537,18 @@ export const MatchesDashboard: React.FC<MatchesDashboardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onRunAutoMatch && (
+            <button
+              type="button"
+              onClick={onRunAutoMatch}
+              title="Run heuristic Auto-Match comparing Inheritor Name and Father Name against tabular records, moving matches with >90% similarity to Confirmed"
+              className="px-3.5 py-2 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Auto-Match (&gt;90%)</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setExportCustomizerOpen((prev) => !prev)}

@@ -51149,7 +51149,7 @@ function buildEporchaTargetUrl(params) {
 		query.set("color", params.bookStyle.colorMode);
 		query.set("download", "full_mouza_pdf");
 	} else if (params.endpointType === "mouza-vittik-dag") query.set("download", "full_dag_book_pdf");
-	else if ((params.endpointType === "survey-khatian" || params.endpointType === "namjari-khatian") && params.khatianNo) query.set("khatian_no", params.khatianNo);
+	else if ((params.endpointType === "survey-khatian" || params.endpointType === "namjari-khatian") && params.khatianNo && params.khatianNo.toUpperCase() !== "ALL") query.set("khatian_no", params.khatianNo);
 	else if (params.endpointType === "mouza-map") query.set("sheet_no", String(params.mapSheetNo ?? 1));
 	else if (params.endpointType === "khatian-index") query.set("download", "khatian_index_pdf");
 	return `${base}?${query.toString()}`;
@@ -51168,7 +51168,7 @@ function generateTasksForMouzasAndEndpoints(params) {
 		for (const ep of uniqueEndpoints) {
 			const effectiveSurveys = ep === "namjari-khatian" ? ["MUTATION"] : uniqueSurveys;
 			for (const survey of effectiveSurveys) {
-				const khatianTag = ep === "survey-khatian" || ep === "namjari-khatian" ? params.khatianNo || "ALL" : void 0;
+				const khatianTag = (ep === "survey-khatian" || ep === "namjari-khatian") && params.khatianNo && params.khatianNo.toUpperCase() !== "ALL" ? params.khatianNo : void 0;
 				const mapSheetTag = ep === "mouza-map" ? params.mapSheetNo || 1 : void 0;
 				const styleTag = ep === "mouza-vittik-khatian" ? `${params.bookStyle.layout}-${params.bookStyle.colorMode}` : khatianTag ? `kh-${sanitizeSegment(khatianTag)}` : mapSheetTag ? `sh-${mapSheetTag}` : "std";
 				const taskId = [
@@ -51898,7 +51898,7 @@ async function computeSha256Hex(buffer) {
 		return Array.from(new Uint8Array(hashBuffer)).map((b) => b.toString(16).padStart(2, "0")).join("");
 	}
 	const { createHash } = await __vitePreload(async () => {
-		const { createHash } = await import("./__vite-browser-external-Bxb6BTvW.js").then((m) => /* @__PURE__ */ __toESM(m.default, 1));
+		const { createHash } = await import("./__vite-browser-external-DSQlmzXE.js").then((m) => /* @__PURE__ */ __toESM(m.default, 1));
 		return { createHash };
 	}, []);
 	return createHash("sha256").update(new Uint8Array(buffer)).digest("hex");
@@ -52196,8 +52196,15 @@ async function fetchFromEporchaTech(task, proxyConfig) {
 		};
 	}
 	let requestUrl = task.targetUrl;
-	if (activeTransport === "SERVER_EXPRESS_RELAY") requestUrl = `/api/eporcha-proxy?url=${encodeURIComponent(task.targetUrl)}`;
-	else if (activeTransport === "TERMUX_LOCAL_PROXY") requestUrl = `${proxyConfig.termuxProxyUrl.trim() || "http://127.0.0.1:8787/proxy?url="}${encodeURIComponent(task.targetUrl)}`;
+	const safeTargetUrl = (() => {
+		try {
+			return decodeURIComponent(task.targetUrl);
+		} catch {
+			return task.targetUrl;
+		}
+	})();
+	if (activeTransport === "SERVER_EXPRESS_RELAY") requestUrl = `/api/eporcha-proxy?url=${encodeURIComponent(safeTargetUrl)}`;
+	else if (activeTransport === "TERMUX_LOCAL_PROXY") requestUrl = `${proxyConfig.termuxProxyUrl.trim() || "http://127.0.0.1:8787/proxy?url="}${encodeURIComponent(safeTargetUrl)}`;
 	else if (activeTransport === "CLOUDFLARE_WORKER_PROXY") {
 		const base = proxyConfig.customCloudflareProxyUrl.trim();
 		if (!base) return {
@@ -52206,7 +52213,7 @@ async function fetchFromEporchaTech(task, proxyConfig) {
 			transportUsed: "CLOUDFLARE_WORKER_PROXY",
 			errorMessage: "Cloudflare Worker Proxy URL is not configured. Enter a Worker URL or switch to Server Express Relay / Android APK."
 		};
-		requestUrl = `${base}${encodeURIComponent(task.targetUrl)}`;
+		requestUrl = `${base}${encodeURIComponent(safeTargetUrl)}`;
 	}
 	try {
 		const cached = clientPayloadCache.get(task.targetUrl);
@@ -84107,7 +84114,7 @@ function le() {
 	}, t.allowFsRead = void 0, t.loadImageFile = t.loadFile;
 }(E.API), function(e) {
 	function r() {
-		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-u_gE3XZw.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [])).catch(function(t) {
+		return (i.html2canvas ? Promise.resolve(i.html2canvas) : __vitePreload(() => import("./html2canvas-BpJiQ8yT.js").then((m) => /* @__PURE__ */ __toESM(m.default)), [])).catch(function(t) {
 			return Promise.reject(/* @__PURE__ */ new Error("Could not load html2canvas: " + t));
 		}).then(function(t) {
 			return t.default ? t.default : t;
@@ -85274,7 +85281,7 @@ function le() {
 		ignoreAnimation: !0,
 		ignoreDimensions: !0
 	}, d = this;
-	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-CHiJgOoB.js"), [])).catch(function(t) {
+	return (i.canvg ? Promise.resolve(i.canvg) : __vitePreload(() => import("./index.es-DmtHTcKb.js"), [])).catch(function(t) {
 		return Promise.reject(/* @__PURE__ */ new Error("Could not load canvg: " + t));
 	}).then(function(t) {
 		return t.default ? t.default : t;
@@ -116921,8 +116928,11 @@ function resolveMatchDiffReport(m) {
 		matchedFatherName: m.matchedFatherName
 	});
 }
-var MatchesDashboard = ({ categorizedResults, flaggedIds, removedCount, onToggleFlagRecord, onRemoveRecord, onRestoreRemovedRecords, onOpenLibrary, onOpenUpload }) => {
-	const [activeTab, setActiveTab] = (0, import_react.useState)("CONFIRMED");
+var MatchesDashboard = ({ categorizedResults, flaggedIds, removedCount, initialTab, onToggleFlagRecord, onRemoveRecord, onRestoreRemovedRecords, onOpenLibrary, onOpenUpload }) => {
+	const [activeTab, setActiveTab] = (0, import_react.useState)(initialTab || "CONFIRMED");
+	(0, import_react.useEffect)(() => {
+		if (initialTab) setActiveTab(initialTab);
+	}, [initialTab]);
 	const [resultsDisplayMode, setResultsDisplayMode] = (0, import_react.useState)("TABLE");
 	const [unresolvedSourceFilter, setUnresolvedSourceFilter] = (0, import_react.useState)("ALL");
 	const [matchSearch, setMatchSearch] = (0, import_react.useState)("");
@@ -118258,6 +118268,7 @@ var MatchesDashboard = ({ categorizedResults, flaggedIds, removedCount, onToggle
 // src/components/MatchWorkspaceView.tsx
 var MatchWorkspaceView = ({ tasks, tabularRecords, verifiedBlobTaskIds, certificates, onImportRecords, onSaveCertificate, onSaveCertificatesBulk, onDeleteCertificate, onDeleteCertificatesBulk, onClearCertificates, onRefreshRecordsFromDb }) => {
 	const [activeSubTab, setActiveSubTab] = (0, import_react.useState)("library");
+	const [dashboardTargetTab, setDashboardTargetTab] = (0, import_react.useState)("CONFIRMED");
 	const [selectedGeoKeys, setSelectedGeoKeys] = (0, import_react.useState)([]);
 	const [inspectedGeoKey, setInspectedGeoKey] = (0, import_react.useState)(null);
 	const [geoSearch, setGeoSearch] = (0, import_react.useState)("");
@@ -118311,7 +118322,7 @@ var MatchWorkspaceView = ({ tasks, tabularRecords, verifiedBlobTaskIds, certific
 	]);
 	const categorizedResults = (0, import_react.useMemo)(() => applyMatchReviewRemoval(rawCategorizedResults, removedIdSet), [rawCategorizedResults, removedIdSet]);
 	const matchedResults = categorizedResults.allMatches;
-	const reviewDiscrepancyCount = (0, import_react.useMemo)(() => matchedResults.filter((m) => resolveMatchDiffReport(m).overallSeverity === "REVIEW").length, [matchedResults]);
+	(0, import_react.useMemo)(() => matchedResults.filter((m) => resolveMatchDiffReport(m).overallSeverity === "REVIEW").length, [matchedResults]);
 	const handleToggleFlagRecord = (id, label) => {
 		const exists = reviewTriage.flaggedIds.includes(id);
 		setReviewTriage((prev) => {
@@ -118350,6 +118361,14 @@ var MatchWorkspaceView = ({ tasks, tabularRecords, verifiedBlobTaskIds, certific
 	};
 	const totalHeirsUploaded = (0, import_react.useMemo)(() => certificates.reduce((acc, c) => acc + c.heirs.length, 0), [certificates]);
 	const totalIndexedRecords = (0, import_react.useMemo)(() => inventoryGroups.reduce((acc, g) => acc + g.khatianRecordCount, 0), [inventoryGroups]);
+	const totalTriaged = (0, import_react.useMemo)(() => categorizedResults.summary.confirmedCount + categorizedResults.summary.partialCount + categorizedResults.summary.unresolvedCount, [categorizedResults.summary]);
+	const confirmedRatePercent = (0, import_react.useMemo)(() => totalTriaged > 0 ? Math.round(categorizedResults.summary.confirmedCount / totalTriaged * 100) : 0, [categorizedResults.summary.confirmedCount, totalTriaged]);
+	const partialRatePercent = (0, import_react.useMemo)(() => totalTriaged > 0 ? Math.round(categorizedResults.summary.partialCount / totalTriaged * 100) : 0, [categorizedResults.summary.partialCount, totalTriaged]);
+	const unresolvedRatePercent = (0, import_react.useMemo)(() => totalTriaged > 0 ? Math.max(0, 100 - confirmedRatePercent - partialRatePercent) : 0, [
+		totalTriaged,
+		confirmedRatePercent,
+		partialRatePercent
+	]);
 	const handleToggleGeoScope = (groupKey) => {
 		setSelectedGeoKeys((prev) => prev.includes(groupKey) ? prev.filter((k) => k !== groupKey) : [...prev, groupKey]);
 	};
@@ -118604,158 +118623,369 @@ var MatchWorkspaceView = ({ tasks, tabularRecords, verifiedBlobTaskIds, certific
 		className: "space-y-6",
 		children: [
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
-				className: "p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-5",
+				"aria-label": "Match Workspace Summary Card",
+				className: "p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 shadow-sm",
 				children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex flex-col lg:flex-row lg:items-center justify-between gap-4",
+						className: "flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "space-y-1",
+							className: "space-y-0.5",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "flex flex-wrap items-center gap-2 text-xs text-slate-400 font-mono-tabular",
+								className: "flex items-center gap-2",
 								children: [
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "IndexedDB: LandArchiveBD_v2" }),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "w-2 h-2 rounded-full bg-emerald-400 animate-pulse" }),
 									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										"aria-hidden": "true",
-										children: "·"
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: ["Geographical Lists: ", inventoryGroups.length] }),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										"aria-hidden": "true",
-										children: "·"
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: ["Certificates: ", certificates.length] }),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										"aria-hidden": "true",
-										children: "·"
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-										className: "text-emerald-400 font-semibold",
-										children: ["Confirmed: ", categorizedResults.summary.confirmedCount]
+										className: "text-[11px] font-semibold uppercase tracking-wider text-emerald-400 font-mono-tabular",
+										children: "Real-Time Matching Status"
 									}),
 									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-xs text-slate-600",
 										"aria-hidden": "true",
 										children: "·"
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-										className: "text-amber-300 font-semibold",
-										children: ["Partial: ", categorizedResults.summary.partialCount]
 									}),
 									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										"aria-hidden": "true",
-										children: "·"
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-										className: "text-rose-300 font-semibold",
-										children: ["Unresolved: ", categorizedResults.summary.unresolvedCount]
-									}),
-									reviewDiscrepancyCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										"aria-hidden": "true",
-										children: "·"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-										className: "text-amber-200",
-										children: ["Diff Review: ", reviewDiscrepancyCount]
-									})] })
+										className: "text-xs text-slate-400 font-mono-tabular",
+										children: "Fuzzy Levenshtein & Phonetic Engine"
+									})
 								]
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h2", {
-								className: "text-lg sm:text-xl font-semibold text-white tracking-tight flex items-center gap-2",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(GitCompareArrows, { className: "w-5 h-5 text-emerald-400 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Inheritance Matching & Downloaded Record Library" })]
+								className: "text-base sm:text-lg font-semibold text-white tracking-tight flex items-center gap-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(GitCompareArrows, { className: "w-5 h-5 text-emerald-400 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Match Workspace Summary" })]
 							})]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "flex flex-wrap items-center gap-2",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-								type: "button",
-								onClick: handleSyncStoredBlobs,
-								disabled: isSyncingBlobs,
-								className: "px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: `w-3.5 h-3.5 text-emerald-400 ${isSyncingBlobs ? "animate-spin" : ""}` }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isSyncingBlobs ? "Scanning Downloads..." : "Sync Downloaded Files" })]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-								type: "button",
-								onClick: () => setActiveSubTab("results"),
-								className: "px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-									"Matches Dashboard (",
-									matchedResults.length,
-									")"
-								] })]
-							})]
-						})]
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-slate-800",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("nav", {
-							"aria-label": "MATCH Sub-Menus",
-							className: "flex flex-wrap items-center gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800",
 							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-									type: "button",
-									onClick: () => setActiveSubTab("library"),
-									className: `px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${activeSubTab === "library" ? "bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200"}`,
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FolderOpen, { className: "w-3.5 h-3.5 text-emerald-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-										"01. Geographical Library (",
+								selectedGeoKeys.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "px-2.5 py-1 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-mono-tabular",
+									children: [
+										"Scope Filter: ",
+										selectedGeoKeys.length,
+										" of ",
 										inventoryGroups.length,
-										")"
-									] })]
+										" lists"
+									]
+								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "px-2.5 py-1 rounded-md bg-slate-800/80 border border-slate-700/60 text-slate-300 text-xs font-mono-tabular",
+									children: [
+										"Nationwide Scope (",
+										inventoryGroups.length,
+										" lists)"
+									]
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 									type: "button",
-									onClick: () => setActiveSubTab("upload"),
-									className: `px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${activeSubTab === "upload" ? "bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200"}`,
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Upload, { className: "w-3.5 h-3.5 text-emerald-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-										"02. Upload Certificates (",
-										certificates.length,
-										")"
-									] })]
+									onClick: handleSyncStoredBlobs,
+									disabled: isSyncingBlobs,
+									className: "px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: `w-3.5 h-3.5 text-emerald-400 ${isSyncingBlobs ? "animate-spin" : ""}` }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isSyncingBlobs ? "Syncing..." : "Sync Stored Files" })]
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 									type: "button",
-									onClick: () => setActiveSubTab("results"),
-									className: `px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${activeSubTab === "results" ? "bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200"}`,
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileCheck2, { className: "w-3.5 h-3.5 text-emerald-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-										"03. Matches (",
+									onClick: () => {
+										setDashboardTargetTab("CONFIRMED");
+										setActiveSubTab("results");
+									},
+									className: "px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileCheck2, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+										"Matches Dashboard (",
 										matchedResults.length,
 										")"
 									] })]
 								})
 							]
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex flex-wrap items-center gap-5 text-xs font-mono-tabular text-slate-300",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "text-slate-500",
-									children: "Lists: "
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "text-white font-semibold",
-									children: inventoryGroups.length
-								})] }),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "text-slate-500",
-									children: "Land Records: "
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "text-white font-semibold",
-									children: totalIndexedRecords
-								})] }),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "text-slate-500",
-									children: "Uploaded Heirs: "
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "text-white font-semibold",
-									children: totalHeirsUploaded
-								})] }),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "text-slate-500",
-									children: "Matches: "
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "text-emerald-400 font-semibold",
-									children: matchedResults.length
-								})] })
-							]
 						})]
 					}),
-					syncFeedback && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						className: "pt-3 border-t border-slate-800 text-xs text-emerald-400",
-						children: syncFeedback
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								role: "button",
+								tabIndex: 0,
+								onClick: () => setActiveSubTab("library"),
+								onKeyDown: (e) => e.key === "Enter" && setActiveSubTab("library"),
+								className: "p-4 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 transition-all cursor-pointer group space-y-1.5 focus:outline-none focus:ring-1 focus:ring-emerald-500",
+								title: "Click to view Geographical Land Record Library",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "text-xs text-slate-400 flex items-center justify-between font-medium",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-slate-300",
+											children: "Total Records"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Database, { className: "w-4 h-4 text-slate-400 group-hover:text-emerald-400 transition-colors" })]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: "text-2xl sm:text-3xl font-black font-mono-tabular text-white tracking-tight",
+										children: totalIndexedRecords.toLocaleString()
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "text-[11px] text-slate-400 flex items-center justify-between pt-0.5 font-mono-tabular",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [inventoryGroups.length, " Geographical Area(s)"] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "text-slate-500",
+											children: [totalHeirsUploaded, " Heirs"]
+										})]
+									})
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								role: "button",
+								tabIndex: 0,
+								onClick: () => {
+									setDashboardTargetTab("CONFIRMED");
+									setActiveSubTab("results");
+								},
+								onKeyDown: (e) => {
+									if (e.key === "Enter") {
+										setDashboardTargetTab("CONFIRMED");
+										setActiveSubTab("results");
+									}
+								},
+								className: "p-4 rounded-xl bg-slate-950 border border-emerald-500/25 hover:border-emerald-500/50 hover:bg-emerald-950/10 transition-all cursor-pointer group space-y-1.5 focus:outline-none focus:ring-1 focus:ring-emerald-500",
+								title: "Click to view Confirmed Matches in Dashboard",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "text-xs text-emerald-300 flex items-center justify-between font-medium",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Confirmed Matches" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-4 h-4 text-emerald-400 group-hover:scale-110 transition-transform" })]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: "text-2xl sm:text-3xl font-black font-mono-tabular text-emerald-400 tracking-tight",
+										children: categorizedResults.summary.confirmedCount.toLocaleString()
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "text-[11px] text-slate-400 flex items-center justify-between pt-0.5 font-mono-tabular",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-emerald-400/90 font-medium",
+											children: "≥80% High Confidence"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "text-slate-500",
+											children: [confirmedRatePercent, "% of items"]
+										})]
+									})
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								role: "button",
+								tabIndex: 0,
+								onClick: () => {
+									setDashboardTargetTab("PARTIAL");
+									setActiveSubTab("results");
+								},
+								onKeyDown: (e) => {
+									if (e.key === "Enter") {
+										setDashboardTargetTab("PARTIAL");
+										setActiveSubTab("results");
+									}
+								},
+								className: "p-4 rounded-xl bg-slate-950 border border-amber-500/25 hover:border-amber-500/50 hover:bg-amber-950/10 transition-all cursor-pointer group space-y-1.5 focus:outline-none focus:ring-1 focus:ring-amber-500",
+								title: "Click to view Partial Matches in Dashboard",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "text-xs text-amber-200 flex items-center justify-between font-medium",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Partial Matches" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, { className: "w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform" })]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: "text-2xl sm:text-3xl font-black font-mono-tabular text-amber-300 tracking-tight",
+										children: categorizedResults.summary.partialCount.toLocaleString()
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "text-[11px] text-slate-400 flex items-center justify-between pt-0.5 font-mono-tabular",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-amber-400/90 font-medium",
+											children: "50%–79% Candidates"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "text-slate-500",
+											children: [partialRatePercent, "% of items"]
+										})]
+									})
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								role: "button",
+								tabIndex: 0,
+								onClick: () => {
+									setDashboardTargetTab("UNRESOLVED");
+									setActiveSubTab("results");
+								},
+								onKeyDown: (e) => {
+									if (e.key === "Enter") {
+										setDashboardTargetTab("UNRESOLVED");
+										setActiveSubTab("results");
+									}
+								},
+								className: "p-4 rounded-xl bg-slate-950 border border-rose-500/25 hover:border-rose-500/50 hover:bg-rose-950/10 transition-all cursor-pointer group space-y-1.5 focus:outline-none focus:ring-1 focus:ring-rose-500",
+								title: "Click to view Unresolved items in Dashboard",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "text-xs text-rose-300 flex items-center justify-between font-medium",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Unresolved" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleQuestionMark, { className: "w-4 h-4 text-rose-400 group-hover:scale-110 transition-transform" })]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: "text-2xl sm:text-3xl font-black font-mono-tabular text-rose-400 tracking-tight",
+										children: categorizedResults.summary.unresolvedCount.toLocaleString()
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "text-[11px] text-slate-400 flex items-center justify-between pt-0.5 font-mono-tabular",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-rose-400/90 font-medium",
+											children: "Requires Triage"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "text-slate-500",
+											children: [unresolvedRatePercent, "% of items"]
+										})]
+									})
+								]
+							})
+						]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "pt-2 border-t border-slate-800 space-y-1.5",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tabular text-slate-400",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex flex-wrap items-center gap-3",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "flex items-center gap-1.5 text-slate-300",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "w-2 h-2 rounded-full bg-emerald-400" }),
+											"Confirmed: ",
+											categorizedResults.summary.confirmedCount,
+											" (",
+											confirmedRatePercent,
+											"%)"
+										]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "flex items-center gap-1.5 text-slate-300",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "w-2 h-2 rounded-full bg-amber-400" }),
+											"Partial: ",
+											categorizedResults.summary.partialCount,
+											" (",
+											partialRatePercent,
+											"%)"
+										]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "flex items-center gap-1.5 text-slate-300",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "w-2 h-2 rounded-full bg-rose-400" }),
+											"Unresolved: ",
+											categorizedResults.summary.unresolvedCount,
+											" (",
+											unresolvedRatePercent,
+											"%)"
+										]
+									})
+								]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "text-slate-400 text-[11px]",
+								children: [
+									"Evaluated: ",
+									categorizedResults.summary.evaluatedRecords,
+									" Land Records · ",
+									categorizedResults.summary.evaluatedHeirs,
+									" Inheritors"
+								]
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "h-2 w-full bg-slate-950 rounded-full overflow-hidden flex",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									style: { width: `${confirmedRatePercent}%` },
+									className: "bg-emerald-500 h-full transition-all duration-300",
+									title: `Confirmed Matches: ${categorizedResults.summary.confirmedCount}`
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									style: { width: `${partialRatePercent}%` },
+									className: "bg-amber-400 h-full transition-all duration-300",
+									title: `Partial Matches: ${categorizedResults.summary.partialCount}`
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									style: { width: `${unresolvedRatePercent}%` },
+									className: "bg-rose-500 h-full transition-all duration-300",
+									title: `Unresolved: ${categorizedResults.summary.unresolvedCount}`
+								})
+							]
+						})]
 					})
 				]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+				className: "p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-4",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex flex-wrap items-center justify-between gap-4",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("nav", {
+						"aria-label": "MATCH Sub-Menus",
+						className: "flex flex-wrap items-center gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: () => setActiveSubTab("library"),
+								className: `px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${activeSubTab === "library" ? "bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200"}`,
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FolderOpen, { className: "w-3.5 h-3.5 text-emerald-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+									"01. Geographical Library (",
+									inventoryGroups.length,
+									")"
+								] })]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: () => setActiveSubTab("upload"),
+								className: `px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${activeSubTab === "upload" ? "bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200"}`,
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Upload, { className: "w-3.5 h-3.5 text-emerald-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+									"02. Upload Certificates (",
+									certificates.length,
+									")"
+								] })]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: () => setActiveSubTab("results"),
+								className: `px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${activeSubTab === "results" ? "bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200"}`,
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileCheck2, { className: "w-3.5 h-3.5 text-emerald-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+									"03. Matches (",
+									matchedResults.length,
+									")"
+								] })]
+							})
+						]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center gap-5 text-xs font-mono-tabular text-slate-300",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-slate-500",
+								children: "Lists: "
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-white font-semibold",
+								children: inventoryGroups.length
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-slate-500",
+								children: "Land Records: "
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-white font-semibold",
+								children: totalIndexedRecords
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-slate-500",
+								children: "Uploaded Heirs: "
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-white font-semibold",
+								children: totalHeirsUploaded
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-slate-500",
+								children: "Matches: "
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-emerald-400 font-semibold",
+								children: matchedResults.length
+							})] })
+						]
+					})]
+				}), syncFeedback && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "pt-3 border-t border-slate-800 text-xs text-emerald-400",
+					children: syncFeedback
+				})]
 			}),
 			activeSubTab === "library" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: "grid grid-cols-1 lg:grid-cols-12 gap-6 items-start",
@@ -119494,6 +119724,7 @@ var MatchWorkspaceView = ({ tasks, tabularRecords, verifiedBlobTaskIds, certific
 				categorizedResults,
 				flaggedIds: reviewTriage.flaggedIds,
 				removedCount: reviewTriage.removedIds.length,
+				initialTab: dashboardTargetTab,
 				onToggleFlagRecord: handleToggleFlagRecord,
 				onRemoveRecord: handleRemoveDashboardRecord,
 				onRestoreRemovedRecords: handleRestoreRemovedRecords,
@@ -119937,7 +120168,17 @@ var GeoDiscoveryService = class {
 			const trimmed = raw.trim();
 			if (!trimmed) throw new Error("Empty upstream response body");
 			const lower = trimmed.toLowerCase();
-			if (trimmed.startsWith("<") || lower.startsWith("<!doctype")) throw new Error("Upstream response is HTML instead of JSON");
+			if (trimmed.startsWith("<") || lower.startsWith("<!doctype")) {
+				try {
+					const match = trimmed.match(/<script\b[^>]*id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+					if (match && match[1]) {
+						const parsed = JSON.parse(match[1]);
+						return parsed?.props?.pageProps ?? parsed;
+					}
+				} catch {}
+				if (/cloudflare|just a moment|access denied|challenge/i.test(trimmed)) throw new Error("Upstream response is HTML instead of JSON (Rate Limited / Cloudflare Challenge)");
+				throw new Error("Upstream response is HTML instead of JSON (Invalid Query / HTML Fallback)");
+			}
 			try {
 				return JSON.parse(trimmed);
 			} catch (err) {
@@ -120184,7 +120425,13 @@ var GeoDiscoveryService = class {
 				throw lastFetchError;
 			}
 		}
-		const proxyUrl = `/api/eporcha-proxy?url=${encodeURIComponent(targetPortalUrl)}`;
+		const proxyUrl = `/api/eporcha-proxy?url=${encodeURIComponent((() => {
+			try {
+				return decodeURIComponent(targetPortalUrl);
+			} catch {
+				return targetPortalUrl;
+			}
+		})())}`;
 		let response;
 		try {
 			response = await fetch(proxyUrl);
@@ -120665,7 +120912,11 @@ function resolveTargetPortalUrl(requestUrl) {
 	try {
 		if (requestUrl.includes("/api/eporcha-proxy")) {
 			const target = new URL(requestUrl, "https://localhost").searchParams.get("url");
-			if (target) return target;
+			if (target) try {
+				return decodeURIComponent(target);
+			} catch {
+				return target;
+			}
 		}
 	} catch {}
 	return requestUrl;
@@ -120718,8 +120969,16 @@ function installEporchaFetchInterceptor(onErrorEntry) {
 				let detectedError = null;
 				if (!response.ok) detectedError = `Upstream HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`;
 				else if (!trimmed) detectedError = "Empty upstream response body";
-				else if (trimmed.startsWith("<") || lower.startsWith("<!doctype")) detectedError = "Upstream response is HTML instead of JSON";
-				else try {
+				else if (trimmed.startsWith("<") || lower.startsWith("<!doctype")) {
+					const nextDataMatch = trimmed.match(/<script\b[^>]*id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+					let hasValidNextData = false;
+					if (nextDataMatch && nextDataMatch[1]) try {
+						const parsed = JSON.parse(nextDataMatch[1]);
+						const extracted = parsed?.props?.pageProps ?? parsed;
+						if (extracted && (typeof extracted !== "object" || Object.keys(extracted).length > 0)) hasValidNextData = true;
+					} catch {}
+					if (!hasValidNextData) detectedError = lower.includes("cf-browser-verification") || lower.includes("cloudflare") || lower.includes("challenge") || lower.includes("just a moment") || lower.includes("ddos-guard") || lower.includes("ray id:") || response.status === 403 || response.status === 429 ? "Upstream response is HTML instead of JSON (Rate Limited / Cloudflare Challenge)" : "Upstream response is HTML instead of JSON (Invalid Query / HTML Fallback)";
+				} else try {
 					JSON.parse(trimmed);
 				} catch (parseErr) {
 					detectedError = `Malformed JSON response: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`;

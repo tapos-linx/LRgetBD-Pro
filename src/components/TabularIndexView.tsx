@@ -1,14 +1,22 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  Check,
+  Copy,
   Download,
   ExternalLink,
   FileText,
+  Filter,
   Search,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { KhatianRecord } from '../types/land';
 import { extractStructuredRecordsFromText } from '../services/binaryValidator';
+import {
+  filterTabularIndexRecords,
+  TabularIndexSearchField,
+} from '../services/tabularIndexFilter';
 
 interface TabularIndexViewProps {
   records: KhatianRecord[];
@@ -22,7 +30,9 @@ export const TabularIndexView: React.FC<TabularIndexViewProps> = ({
   onClearRecords,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchField, setSearchField] = useState<TabularIndexSearchField>('ALL');
   const [surveyFilter, setSurveyFilter] = useState<string>('ALL');
+  const [copiedRecordId, setCopiedRecordId] = useState<string | null>(null);
   const [rawPasteOpen, setRawPasteOpen] = useState(false);
   const [rawPayloadText, setRawPayloadText] = useState('');
   const [pasteMouzaJl, setPasteMouzaJl] = useState('114');
@@ -30,20 +40,40 @@ export const TabularIndexView: React.FC<TabularIndexViewProps> = ({
   const [pasteMouzaEn, setPasteMouzaEn] = useState('Goalai');
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
 
-  const filtered = records.filter((r) => {
-    if (surveyFilter !== 'ALL' && r.surveyType !== surveyFilter) return false;
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      r.khatianNo.toLowerCase().includes(q) ||
-      r.ownerName.toLowerCase().includes(q) ||
-      (r.fatherName || '').toLowerCase().includes(q) ||
-      r.dagNo.toLowerCase().includes(q) ||
-      r.mouzaNameEn.toLowerCase().includes(q) ||
-      r.mouzaNameBn.includes(searchQuery) ||
-      r.mouzaJlNo.includes(q)
-    );
-  });
+  const filtered = useMemo(
+    () =>
+      filterTabularIndexRecords(records, {
+        searchQuery,
+        searchField,
+        surveyFilter,
+      }),
+    [records, searchQuery, searchField, surveyFilter]
+  );
+
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 ||
+    searchField !== 'ALL' ||
+    surveyFilter !== 'ALL';
+
+  const handleResetFilters = () => {
+    setSearchQuery('');
+    setSearchField('ALL');
+    setSurveyFilter('ALL');
+  };
+
+  const handleCopyRecordId = async (recordId: string) => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(recordId);
+      }
+      setCopiedRecordId(recordId);
+      setTimeout(() => {
+        setCopiedRecordId((prev) => (prev === recordId ? null : prev));
+      }, 1500);
+    } catch {
+      // Ignore clipboard failures in restricted contexts
+    }
+  };
 
   const handleParsePayload = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -131,7 +161,7 @@ export const TabularIndexView: React.FC<TabularIndexViewProps> = ({
               Offline Khatian & Dag Tabular Index (খতিয়ান ও দাগ সূচি)
             </h2>
             <p className="text-xs text-slate-400 font-bn mt-0.5">
-              IndexedDB Store: <code>lr_eporcha_records_v2</code> · Searchable by খতিয়ান নম্বর, মালিক/দলিলধারী, দাগ নম্বর, or JL No.
+              IndexedDB Store: <code>lr_eporcha_records_v2</code> · Searchable by Record ID, Inheritor Name (মালিক / ওয়ারিশ), খতিয়ান নম্বর, দাগ নম্বর, or JL No.
             </p>
           </div>
 
@@ -257,38 +287,106 @@ export const TabularIndexView: React.FC<TabularIndexViewProps> = ({
           </form>
         )}
 
-        {/* Search & Survey Filter */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-800/80">
-          <div className="md:col-span-2 relative flex items-center">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
-            <input
-              type="text"
-              aria-label="Search Khatian number, Owner name, or Dag number"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by খতিয়ান নম্বর, মালিক/দলিলধারী, দাগ নম্বর, or Mouza..."
-              className="w-full pl-9 pr-4 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-emerald-500"
-            />
+        {/* Search & Filter Bar (Filter by Inheritor Name, Record ID, All Fields, & Survey Type) */}
+        <div className="pt-3 border-t border-slate-800/80 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-slate-400 font-medium flex items-center gap-1 mr-1">
+                <Filter className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Filter By:</span>
+              </span>
+              {(
+                [
+                  { id: 'ALL', label: 'All Fields' },
+                  { id: 'INHERITOR_NAME', label: 'Inheritor Name' },
+                  { id: 'RECORD_ID', label: 'Record ID' },
+                ] as const
+              ).map((option) => {
+                const isActive = searchField === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => setSearchField(option.id)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                      isActive
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-slate-200 hover:border-slate-700'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] font-mono-tabular">
+              <span className="text-slate-400">
+                Showing <span className="text-white font-semibold">{filtered.length}</span> of{' '}
+                <span className="text-slate-300">{records.length}</span> records
+              </span>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors flex items-center gap-1"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
           </div>
-          <div>
-            <select
-              aria-label="Filter index by survey type"
-              value={surveyFilter}
-              onChange={(e) => setSurveyFilter(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
-            >
-              <option value="ALL">All Surveys ({records.length})</option>
-              <option value="CS">CS (সিএস)</option>
-              <option value="SA">SA (এসএ)</option>
-              <option value="RS">RS (আরএস)</option>
-              <option value="BS">BS (বিএস)</option>
-              <option value="MUTATION">Mutation (নামজারি)</option>
-            </select>
+
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <div className="md:col-span-3 relative flex items-center">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+              <input
+                type="text"
+                aria-label="Filter Tabular Index by Inheritor Name, Record ID, or land record fields"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  searchField === 'INHERITOR_NAME'
+                    ? 'Filter by Inheritor Name (e.g. Tarek Hasan or আব্দুল করিম)...'
+                    : searchField === 'RECORD_ID'
+                    ? 'Filter by Record ID (e.g. REC-...)...'
+                    : 'Search by Record ID, Inheritor Name, খতিয়ান নম্বর, দাগ নম্বর, or Mouza...'
+                }
+                className="w-full pl-9 pr-9 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-emerald-500"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="Clear search query"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 p-0.5 rounded text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <div>
+              <select
+                aria-label="Filter index by survey type"
+                value={surveyFilter}
+                onChange={(e) => setSurveyFilter(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+              >
+                <option value="ALL">All Surveys ({records.length})</option>
+                <option value="CS">CS (সিএস)</option>
+                <option value="SA">SA (এসএ)</option>
+                <option value="RS">RS (আরএস)</option>
+                <option value="BS">BS (বিএস)</option>
+                <option value="MUTATION">Mutation (নামজারি)</option>
+              </select>
+            </div>
           </div>
         </div>
       </div>
 
-      {filtered.length === 0 ? (
+      {records.length === 0 ? (
         <div className="p-12 rounded-2xl bg-slate-900 border border-slate-800 text-center space-y-2">
           <FileText className="w-8 h-8 text-slate-500 mx-auto" />
           <div className="text-sm font-semibold text-slate-200">
@@ -298,16 +396,50 @@ export const TabularIndexView: React.FC<TabularIndexViewProps> = ({
             When the Queue Engine receives structured Khatian/Dag tables from <code>eporcha.tech/survey-khatian</code> or <code>/namjari-khatian</code>, or when you parse an HTML/JSON table above, rows appear here for offline search.
           </p>
         </div>
+      ) : filtered.length === 0 ? (
+        <div className="p-10 rounded-2xl bg-slate-900 border border-slate-800 text-center space-y-3">
+          <Search className="w-8 h-8 text-slate-500 mx-auto" />
+          <div className="text-sm font-semibold text-slate-200">
+            No matching records found
+          </div>
+          <p className="text-xs text-slate-400 max-w-md mx-auto">
+            No indexed entries matched{' '}
+            {searchQuery.trim() ? (
+              <>
+                <span className="text-white font-mono-tabular">"{searchQuery.trim()}"</span> in{' '}
+                <span className="text-emerald-300 font-medium">
+                  {searchField === 'INHERITOR_NAME'
+                    ? 'Inheritor Name'
+                    : searchField === 'RECORD_ID'
+                    ? 'Record ID'
+                    : 'All Fields'}
+                </span>
+              </>
+            ) : (
+              'the selected survey filter'
+            )}
+            .
+          </p>
+          <button
+            type="button"
+            onClick={handleResetFilters}
+            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+            <span>Clear Search &amp; Filters</span>
+          </button>
+        </div>
       ) : (
         <div className="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-800 bg-slate-950/60 text-[11px] font-semibold text-slate-400">
+                  <th className="py-3 px-4">Record ID</th>
                   <th className="py-3 px-4">Mouza & JL</th>
                   <th className="py-3 px-4">Survey</th>
                   <th className="py-3 px-4">খতিয়ান নম্বর (Khatian)</th>
-                  <th className="py-3 px-4">মালিক / দলিলধারী (Owner)</th>
+                  <th className="py-3 px-4">Inheritor / Owner Name (মালিক / ওয়ারিশ)</th>
                   <th className="py-3 px-4">পিতা / স্বামী (Father)</th>
                   <th className="py-3 px-4">দাগ নম্বর (Dag List)</th>
                   <th className="py-3 px-4 text-right">মোট জমি (Acres)</th>
@@ -315,45 +447,68 @@ export const TabularIndexView: React.FC<TabularIndexViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70 text-xs">
-                {filtered.map((rec) => (
-                  <tr
-                    key={rec.recordId}
-                    className="hover:bg-slate-800/40 transition-colors"
-                  >
-                    <td className="py-3 px-4 font-bn text-white">
-                      JL-{rec.mouzaJlNo} · {rec.mouzaNameBn} ({rec.mouzaNameEn})
-                    </td>
-                    <td className="py-3 px-4 font-mono-tabular text-emerald-400">
-                      {rec.surveyType}
-                    </td>
-                    <td className="py-3 px-4 font-mono-tabular font-semibold text-white">
-                      {rec.khatianNo}
-                    </td>
-                    <td className="py-3 px-4 font-bn text-slate-200">
-                      {rec.ownerName}
-                    </td>
-                    <td className="py-3 px-4 font-bn text-slate-300">
-                      {rec.fatherName || '—'}
-                    </td>
-                    <td className="py-3 px-4 font-mono-tabular text-slate-300">
-                      {rec.dagNo}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono-tabular text-amber-300">
-                      {rec.totalLandAcres}
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <a
-                        href={rec.sourceUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-emerald-400 hover:underline font-mono-tabular text-[11px]"
-                      >
-                        <span>eporcha.tech</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    </td>
-                  </tr>
-                ))}
+                {filtered.map((rec) => {
+                  const isCopied = copiedRecordId === rec.recordId;
+                  return (
+                    <tr
+                      key={rec.recordId}
+                      className="hover:bg-slate-800/40 transition-colors"
+                    >
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <span className="font-mono-tabular text-[11px] font-medium text-emerald-300">
+                            {rec.recordId}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyRecordId(rec.recordId)}
+                            title="Copy Record ID for matching"
+                            aria-label={`Copy Record ID ${rec.recordId}`}
+                            className="p-1 rounded text-slate-500 hover:text-emerald-300 hover:bg-slate-800 transition-colors"
+                          >
+                            {isCopied ? (
+                              <Check className="w-3 h-3 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                          </button>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 font-bn text-white">
+                        JL-{rec.mouzaJlNo} · {rec.mouzaNameBn} ({rec.mouzaNameEn})
+                      </td>
+                      <td className="py-3 px-4 font-mono-tabular text-emerald-400">
+                        {rec.surveyType}
+                      </td>
+                      <td className="py-3 px-4 font-mono-tabular font-semibold text-white">
+                        {rec.khatianNo}
+                      </td>
+                      <td className="py-3 px-4 font-bn text-slate-200 font-medium">
+                        {rec.ownerName}
+                      </td>
+                      <td className="py-3 px-4 font-bn text-slate-300">
+                        {rec.fatherName || '—'}
+                      </td>
+                      <td className="py-3 px-4 font-mono-tabular text-slate-300">
+                        {rec.dagNo}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono-tabular text-amber-300">
+                        {rec.totalLandAcres}
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <a
+                          href={rec.sourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-emerald-400 hover:underline font-mono-tabular text-[11px]"
+                        >
+                          <span>eporcha.tech</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

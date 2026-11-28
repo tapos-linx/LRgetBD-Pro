@@ -70,6 +70,9 @@
       --tw-backdrop-sepia: initial;
       --tw-duration: initial;
       --tw-ease: initial;
+      --tw-scale-x: 1;
+      --tw-scale-y: 1;
+      --tw-scale-z: 1;
     }
   }
 }
@@ -1377,6 +1380,16 @@
     }
   }
 
+  .border-amber-500\/25 {
+    border-color: #f99c0040;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .border-amber-500\/25 {
+      border-color: color-mix(in oklab, var(--color-amber-500) 25%, transparent);
+    }
+  }
+
   .border-amber-500\/30 {
     border-color: #f99c004d;
   }
@@ -1456,6 +1469,16 @@
   @supports (color: color-mix(in lab, red, red)) {
     .border-emerald-500\/20 {
       border-color: color-mix(in oklab, var(--color-emerald-500) 20%, transparent);
+    }
+  }
+
+  .border-emerald-500\/25 {
+    border-color: #00bb7f40;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .border-emerald-500\/25 {
+      border-color: color-mix(in oklab, var(--color-emerald-500) 25%, transparent);
     }
   }
 
@@ -1587,6 +1610,16 @@
     }
   }
 
+  .border-rose-500\/25 {
+    border-color: #ff235740;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .border-rose-500\/25 {
+      border-color: color-mix(in oklab, var(--color-rose-500) 25%, transparent);
+    }
+  }
+
   .border-rose-500\/30 {
     border-color: #ff23574d;
   }
@@ -1671,6 +1704,16 @@
 
   .border-slate-700 {
     border-color: var(--color-slate-700);
+  }
+
+  .border-slate-700\/60 {
+    border-color: #31415899;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .border-slate-700\/60 {
+      border-color: color-mix(in oklab, var(--color-slate-700) 60%, transparent);
+    }
   }
 
   .border-slate-700\/80 {
@@ -2135,6 +2178,14 @@
     .bg-red-950\/60 {
       background-color: color-mix(in oklab, var(--color-red-950) 60%, transparent);
     }
+  }
+
+  .bg-rose-400 {
+    background-color: var(--color-rose-400);
+  }
+
+  .bg-rose-500 {
+    background-color: var(--color-rose-500);
   }
 
   .bg-rose-500\/15 {
@@ -2958,6 +3009,16 @@
     color: var(--color-amber-400);
   }
 
+  .text-amber-400\/90 {
+    color: #fcbb00e6;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .text-amber-400\/90 {
+      color: color-mix(in oklab, var(--color-amber-400) 90%, transparent);
+    }
+  }
+
   .text-blue-100 {
     color: var(--color-blue-100);
   }
@@ -3056,6 +3117,16 @@
 
   .text-rose-400 {
     color: var(--color-rose-400);
+  }
+
+  .text-rose-400\/90 {
+    color: #ff667fe6;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .text-rose-400\/90 {
+      color: color-mix(in oklab, var(--color-rose-400) 90%, transparent);
+    }
   }
 
   .text-sky-300 {
@@ -3387,6 +3458,19 @@
     user-select: none;
   }
 
+  @media (hover: hover) {
+    .group-hover\:scale-110:is(:where(.group):hover *) {
+      --tw-scale-x: 110%;
+      --tw-scale-y: 110%;
+      --tw-scale-z: 110%;
+      scale: var(--tw-scale-x) var(--tw-scale-y);
+    }
+
+    .group-hover\:text-emerald-400:is(:where(.group):hover *) {
+      color: var(--color-emerald-400);
+    }
+  }
+
   .selection\:bg-emerald-500\/30 ::selection {
     background-color: #00bb7f4d;
   }
@@ -3423,6 +3507,26 @@
     @supports (color: color-mix(in lab, red, red)) {
       .hover\:border-amber-500\/40:hover {
         border-color: color-mix(in oklab, var(--color-amber-500) 40%, transparent);
+      }
+    }
+
+    .hover\:border-amber-500\/50:hover {
+      border-color: #f99c0080;
+    }
+
+    @supports (color: color-mix(in lab, red, red)) {
+      .hover\:border-amber-500\/50:hover {
+        border-color: color-mix(in oklab, var(--color-amber-500) 50%, transparent);
+      }
+    }
+
+    .hover\:border-emerald-500\/50:hover {
+      border-color: #00bb7f80;
+    }
+
+    @supports (color: color-mix(in lab, red, red)) {
+      .hover\:border-emerald-500\/50:hover {
+        border-color: color-mix(in oklab, var(--color-emerald-500) 50%, transparent);
       }
     }
 
@@ -3493,6 +3597,16 @@
     @supports (color: color-mix(in lab, red, red)) {
       .hover\:bg-amber-600\/30:hover {
         background-color: color-mix(in oklab, var(--color-amber-600) 30%, transparent);
+      }
+    }
+
+    .hover\:bg-amber-950\/10:hover {
+      background-color: #4619011a;
+    }
+
+    @supports (color: color-mix(in lab, red, red)) {
+      .hover\:bg-amber-950\/10:hover {
+        background-color: color-mix(in oklab, var(--color-amber-950) 10%, transparent);
       }
     }
 
@@ -3576,6 +3690,16 @@
       background-color: var(--color-emerald-900);
     }
 
+    .hover\:bg-emerald-950\/10:hover {
+      background-color: #002c221a;
+    }
+
+    @supports (color: color-mix(in lab, red, red)) {
+      .hover\:bg-emerald-950\/10:hover {
+        background-color: color-mix(in oklab, var(--color-emerald-950) 10%, transparent);
+      }
+    }
+
     .hover\:bg-emerald-950\/30:hover {
       background-color: #002c224d;
     }
@@ -3618,6 +3742,16 @@
 
     .hover\:bg-rose-500:hover {
       background-color: var(--color-rose-500);
+    }
+
+    .hover\:bg-rose-950\/10:hover {
+      background-color: #4d02181a;
+    }
+
+    @supports (color: color-mix(in lab, red, red)) {
+      .hover\:bg-rose-950\/10:hover {
+        background-color: color-mix(in oklab, var(--color-rose-950) 10%, transparent);
+      }
     }
 
     .hover\:bg-rose-950\/25:hover {
@@ -3823,9 +3957,22 @@
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
   }
 
+  .focus\:ring-1:focus {
+    --tw-ring-shadow: var(--tw-ring-inset, ) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
+    box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+  }
+
   .focus\:ring-2:focus {
     --tw-ring-shadow: var(--tw-ring-inset, ) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
     box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+  }
+
+  .focus\:ring-amber-500:focus {
+    --tw-ring-color: var(--color-amber-500);
+  }
+
+  .focus\:ring-emerald-500:focus {
+    --tw-ring-color: var(--color-emerald-500);
   }
 
   .focus\:ring-emerald-500\/20:focus {
@@ -3836,6 +3983,10 @@
     .focus\:ring-emerald-500\/20:focus {
       --tw-ring-color: color-mix(in oklab, var(--color-emerald-500) 20%, transparent);
     }
+  }
+
+  .focus\:ring-rose-500:focus {
+    --tw-ring-color: var(--color-rose-500);
   }
 
   .focus\:outline-none:focus {
@@ -3967,6 +4118,11 @@
     .sm\:text-2xl {
       font-size: var(--text-2xl);
       line-height: var(--tw-leading, var(--text-2xl--line-height));
+    }
+
+    .sm\:text-3xl {
+      font-size: var(--text-3xl);
+      line-height: var(--tw-leading, var(--text-3xl--line-height));
     }
 
     .sm\:text-lg {
@@ -4504,6 +4660,24 @@
 @property --tw-ease {
   syntax: "*";
   inherits: false
+}
+
+@property --tw-scale-x {
+  syntax: "*";
+  inherits: false;
+  initial-value: 1;
+}
+
+@property --tw-scale-y {
+  syntax: "*";
+  inherits: false;
+  initial-value: 1;
+}
+
+@property --tw-scale-z {
+  syntax: "*";
+  inherits: false;
+  initial-value: 1;
 }
 
 @keyframes spin {

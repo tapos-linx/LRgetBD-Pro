@@ -2,16 +2,19 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Database,
   Download,
   FileCheck2,
   FilePlus2,
   FileSpreadsheet,
   FolderOpen,
   GitCompareArrows,
+  HelpCircle,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -26,6 +29,7 @@ import {
 } from '../types/land';
 import {
   applyMatchReviewRemoval,
+  autoMatchInheritanceRecords,
   buildGeographicalRecordInventory,
   categorizeInheritanceResults,
   extractReadableTextFromBuffer,
@@ -42,6 +46,7 @@ import {
   triggerMatchExportDownload,
 } from '../services/inheritanceMatchService';
 import {
+  DashboardCategoryTab,
   MatchesDashboard,
   resolveMatchDiffReport,
 } from './MatchesDashboard';
@@ -76,11 +81,15 @@ export const MatchWorkspaceView: React.FC<MatchWorkspaceViewProps> = ({
   onRefreshRecordsFromDb,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<MatchSubTab>('library');
+  const [dashboardTargetTab, setDashboardTargetTab] =
+    useState<DashboardCategoryTab>('CONFIRMED');
   const [selectedGeoKeys, setSelectedGeoKeys] = useState<string[]>([]);
   const [inspectedGeoKey, setInspectedGeoKey] = useState<string | null>(null);
   const [geoSearch, setGeoSearch] = useState('');
   const [isSyncingBlobs, setIsSyncingBlobs] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
+  const [isAutoMatchActive, setIsAutoMatchActive] = useState(true);
+  const [autoMatchFeedback, setAutoMatchFeedback] = useState<string | null>(null);
 
   // Land record text/file import inside a geographical folder
   const [areaImportOpen, setAreaImportOpen] = useState(false);
@@ -165,15 +174,29 @@ export const MatchWorkspaceView: React.FC<MatchWorkspaceViewProps> = ({
       categorizeInheritanceResults(
         certificates,
         inventoryGroups,
-        selectedGeoKeys.length > 0 ? selectedGeoKeys : undefined
+        selectedGeoKeys.length > 0 ? selectedGeoKeys : undefined,
+        {
+          enableAutoMatch: isAutoMatchActive,
+          similarityThreshold: 90,
+        }
       ),
-    [certificates, inventoryGroups, selectedGeoKeys]
+    [certificates, inventoryGroups, selectedGeoKeys, isAutoMatchActive]
   );
 
   const categorizedResults: CategorizedInheritanceResults = useMemo(
     () => applyMatchReviewRemoval(rawCategorizedResults, removedIdSet),
     [rawCategorizedResults, removedIdSet]
   );
+
+  const handleTriggerAutoMatch = () => {
+    setIsAutoMatchActive(true);
+    const res = autoMatchInheritanceRecords(certificates, inventoryGroups, {
+      similarityThreshold: 90,
+      selectedGroupKeys:
+        selectedGeoKeys.length > 0 ? selectedGeoKeys : undefined,
+    });
+    setAutoMatchFeedback(res.feedbackMessage);
+  };
 
   const matchedResults = categorizedResults.allMatches;
 
@@ -236,6 +259,42 @@ export const MatchWorkspaceView: React.FC<MatchWorkspaceViewProps> = ({
   const totalIndexedRecords = useMemo(
     () => inventoryGroups.reduce((acc, g) => acc + g.khatianRecordCount, 0),
     [inventoryGroups]
+  );
+
+  const totalTriaged = useMemo(
+    () =>
+      categorizedResults.summary.confirmedCount +
+      categorizedResults.summary.partialCount +
+      categorizedResults.summary.unresolvedCount,
+    [categorizedResults.summary]
+  );
+
+  const confirmedRatePercent = useMemo(
+    () =>
+      totalTriaged > 0
+        ? Math.round(
+            (categorizedResults.summary.confirmedCount / totalTriaged) * 100
+          )
+        : 0,
+    [categorizedResults.summary.confirmedCount, totalTriaged]
+  );
+
+  const partialRatePercent = useMemo(
+    () =>
+      totalTriaged > 0
+        ? Math.round(
+            (categorizedResults.summary.partialCount / totalTriaged) * 100
+          )
+        : 0,
+    [categorizedResults.summary.partialCount, totalTriaged]
+  );
+
+  const unresolvedRatePercent = useMemo(
+    () =>
+      totalTriaged > 0
+        ? Math.max(0, 100 - confirmedRatePercent - partialRatePercent)
+        : 0,
+    [totalTriaged, confirmedRatePercent, partialRatePercent]
   );
 
   const handleToggleGeoScope = (groupKey: string) => {
@@ -618,75 +677,252 @@ export const MatchWorkspaceView: React.FC<MatchWorkspaceViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Header & Sub-Menu Controls */}
-      <section className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 font-mono-tabular">
-              <span>IndexedDB: LandArchiveBD_v2</span>
-              <span aria-hidden="true">·</span>
-              <span>Geographical Lists: {inventoryGroups.length}</span>
-              <span aria-hidden="true">·</span>
-              <span>Certificates: {certificates.length}</span>
-              <span aria-hidden="true">·</span>
-              <span className="text-emerald-400 font-semibold">
-                Confirmed: {categorizedResults.summary.confirmedCount}
+      {/* High-Level Status Summary Card at the Top of Match Workspace */}
+      <section
+        aria-label="Match Workspace Summary Card"
+        className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 shadow-sm"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400 font-mono-tabular">
+                Real-Time Matching Status
               </span>
-              <span aria-hidden="true">·</span>
-              <span className="text-amber-300 font-semibold">
-                Partial: {categorizedResults.summary.partialCount}
+              <span className="text-xs text-slate-600" aria-hidden="true">·</span>
+              <span className="text-xs text-slate-400 font-mono-tabular">
+                Fuzzy Levenshtein &amp; Phonetic Engine
               </span>
-              <span aria-hidden="true">·</span>
-              <span className="text-rose-300 font-semibold">
-                Unresolved: {categorizedResults.summary.unresolvedCount}
-              </span>
-              {reviewDiscrepancyCount > 0 && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-amber-200">
-                    Diff Review: {reviewDiscrepancyCount}
-                  </span>
-                </>
-              )}
             </div>
-            <h2 className="text-lg sm:text-xl font-semibold text-white tracking-tight flex items-center gap-2">
+            <h2 className="text-base sm:text-lg font-semibold text-white tracking-tight flex items-center gap-2">
               <GitCompareArrows className="w-5 h-5 text-emerald-400 shrink-0" />
-              <span>Inheritance Matching &amp; Downloaded Record Library</span>
+              <span>Match Workspace Summary</span>
             </h2>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {selectedGeoKeys.length > 0 ? (
+              <span className="px-2.5 py-1 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-mono-tabular">
+                Scope Filter: {selectedGeoKeys.length} of {inventoryGroups.length} lists
+              </span>
+            ) : (
+              <span className="px-2.5 py-1 rounded-md bg-slate-800/80 border border-slate-700/60 text-slate-300 text-xs font-mono-tabular">
+                Nationwide Scope ({inventoryGroups.length} lists)
+              </span>
+            )}
             <button
               type="button"
               onClick={handleSyncStoredBlobs}
               disabled={isSyncingBlobs}
-              className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 text-emerald-400 ${
                   isSyncingBlobs ? 'animate-spin' : ''
                 }`}
               />
-              <span>
-                {isSyncingBlobs
-                  ? 'Scanning Downloads...'
-                  : 'Sync Downloaded Files'}
-              </span>
+              <span>{isSyncingBlobs ? 'Syncing...' : 'Sync Stored Files'}</span>
             </button>
-
             <button
               type="button"
-              onClick={() => setActiveSubTab('results')}
-              className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+              onClick={handleTriggerAutoMatch}
+              title="Run heuristic Auto-Match comparing Inheritor Name and Father Name against tabular records, moving matches with >90% similarity to Confirmed"
+              className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
             >
-              <CheckCircle2 className="w-3.5 h-3.5" />
+              <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Auto-Match (&gt;90%)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDashboardTargetTab('CONFIRMED');
+                setActiveSubTab('results');
+              }}
+              className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <FileCheck2 className="w-3.5 h-3.5" />
               <span>Matches Dashboard ({matchedResults.length})</span>
             </button>
           </div>
         </div>
 
+        {autoMatchFeedback && (
+          <div className="px-3.5 py-2 rounded-lg bg-emerald-950/35 border border-emerald-500/35 text-xs text-emerald-200 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>{autoMatchFeedback}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setAutoMatchFeedback(null)}
+              className="text-[11px] text-emerald-300/80 hover:text-emerald-200 underline shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Real-time Counts: Total Records, Confirmed Matches, Unresolved, Partial Matches */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* 1. Total Records */}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => setActiveSubTab('library')}
+            onKeyDown={(e) => e.key === 'Enter' && setActiveSubTab('library')}
+            className="p-4 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 transition-all cursor-pointer group space-y-1.5 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            title="Click to view Geographical Land Record Library"
+          >
+            <div className="text-xs text-slate-400 flex items-center justify-between font-medium">
+              <span className="text-slate-300">Total Records</span>
+              <Database className="w-4 h-4 text-slate-400 group-hover:text-emerald-400 transition-colors" />
+            </div>
+            <div className="text-2xl sm:text-3xl font-black font-mono-tabular text-white tracking-tight">
+              {totalIndexedRecords.toLocaleString()}
+            </div>
+            <div className="text-[11px] text-slate-400 flex items-center justify-between pt-0.5 font-mono-tabular">
+              <span>{inventoryGroups.length} Geographical Area(s)</span>
+              <span className="text-slate-500">{totalHeirsUploaded} Heirs</span>
+            </div>
+          </div>
+
+          {/* 2. Confirmed Matches */}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => {
+              setDashboardTargetTab('CONFIRMED');
+              setActiveSubTab('results');
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                setDashboardTargetTab('CONFIRMED');
+                setActiveSubTab('results');
+              }
+            }}
+            className="p-4 rounded-xl bg-slate-950 border border-emerald-500/25 hover:border-emerald-500/50 hover:bg-emerald-950/10 transition-all cursor-pointer group space-y-1.5 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            title="Click to view Confirmed Matches in Dashboard"
+          >
+            <div className="text-xs text-emerald-300 flex items-center justify-between font-medium">
+              <span>Confirmed Matches</span>
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 group-hover:scale-110 transition-transform" />
+            </div>
+            <div className="text-2xl sm:text-3xl font-black font-mono-tabular text-emerald-400 tracking-tight">
+              {categorizedResults.summary.confirmedCount.toLocaleString()}
+            </div>
+            <div className="text-[11px] text-slate-400 flex items-center justify-between pt-0.5 font-mono-tabular">
+              <span className="text-emerald-400/90 font-medium">&ge;80% High Confidence</span>
+              <span className="text-slate-500">{confirmedRatePercent}% of items</span>
+            </div>
+          </div>
+
+          {/* 3. Partial Matches */}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => {
+              setDashboardTargetTab('PARTIAL');
+              setActiveSubTab('results');
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                setDashboardTargetTab('PARTIAL');
+                setActiveSubTab('results');
+              }
+            }}
+            className="p-4 rounded-xl bg-slate-950 border border-amber-500/25 hover:border-amber-500/50 hover:bg-amber-950/10 transition-all cursor-pointer group space-y-1.5 focus:outline-none focus:ring-1 focus:ring-amber-500"
+            title="Click to view Partial Matches in Dashboard"
+          >
+            <div className="text-xs text-amber-200 flex items-center justify-between font-medium">
+              <span>Partial Matches</span>
+              <AlertTriangle className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform" />
+            </div>
+            <div className="text-2xl sm:text-3xl font-black font-mono-tabular text-amber-300 tracking-tight">
+              {categorizedResults.summary.partialCount.toLocaleString()}
+            </div>
+            <div className="text-[11px] text-slate-400 flex items-center justify-between pt-0.5 font-mono-tabular">
+              <span className="text-amber-400/90 font-medium">50%–79% Candidates</span>
+              <span className="text-slate-500">{partialRatePercent}% of items</span>
+            </div>
+          </div>
+
+          {/* 4. Unresolved */}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => {
+              setDashboardTargetTab('UNRESOLVED');
+              setActiveSubTab('results');
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                setDashboardTargetTab('UNRESOLVED');
+                setActiveSubTab('results');
+              }
+            }}
+            className="p-4 rounded-xl bg-slate-950 border border-rose-500/25 hover:border-rose-500/50 hover:bg-rose-950/10 transition-all cursor-pointer group space-y-1.5 focus:outline-none focus:ring-1 focus:ring-rose-500"
+            title="Click to view Unresolved items in Dashboard"
+          >
+            <div className="text-xs text-rose-300 flex items-center justify-between font-medium">
+              <span>Unresolved</span>
+              <HelpCircle className="w-4 h-4 text-rose-400 group-hover:scale-110 transition-transform" />
+            </div>
+            <div className="text-2xl sm:text-3xl font-black font-mono-tabular text-rose-400 tracking-tight">
+              {categorizedResults.summary.unresolvedCount.toLocaleString()}
+            </div>
+            <div className="text-[11px] text-slate-400 flex items-center justify-between pt-0.5 font-mono-tabular">
+              <span className="text-rose-400/90 font-medium">Requires Triage</span>
+              <span className="text-slate-500">{unresolvedRatePercent}% of items</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Real-time Status Progress Bar */}
+        <div className="pt-2 border-t border-slate-800 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tabular text-slate-400">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="flex items-center gap-1.5 text-slate-300">
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                Confirmed: {categorizedResults.summary.confirmedCount} ({confirmedRatePercent}%)
+              </span>
+              <span className="flex items-center gap-1.5 text-slate-300">
+                <span className="w-2 h-2 rounded-full bg-amber-400" />
+                Partial: {categorizedResults.summary.partialCount} ({partialRatePercent}%)
+              </span>
+              <span className="flex items-center gap-1.5 text-slate-300">
+                <span className="w-2 h-2 rounded-full bg-rose-400" />
+                Unresolved: {categorizedResults.summary.unresolvedCount} ({unresolvedRatePercent}%)
+              </span>
+            </div>
+            <div className="text-slate-400 text-[11px]">
+              Evaluated: {categorizedResults.summary.evaluatedRecords} Land Records · {categorizedResults.summary.evaluatedHeirs} Inheritors
+            </div>
+          </div>
+
+          <div className="h-2 w-full bg-slate-950 rounded-full overflow-hidden flex">
+            <div
+              style={{ width: `${confirmedRatePercent}%` }}
+              className="bg-emerald-500 h-full transition-all duration-300"
+              title={`Confirmed Matches: ${categorizedResults.summary.confirmedCount}`}
+            />
+            <div
+              style={{ width: `${partialRatePercent}%` }}
+              className="bg-amber-400 h-full transition-all duration-300"
+              title={`Partial Matches: ${categorizedResults.summary.partialCount}`}
+            />
+            <div
+              style={{ width: `${unresolvedRatePercent}%` }}
+              className="bg-rose-500 h-full transition-all duration-300"
+              title={`Unresolved: ${categorizedResults.summary.unresolvedCount}`}
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Sub-Menu Controls Navigation */}
+      <section className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
         {/* Sub-menu Segmented Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <nav
             aria-label="MATCH Sub-Menus"
             className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800"
@@ -1516,11 +1752,14 @@ export const MatchWorkspaceView: React.FC<MatchWorkspaceViewProps> = ({
           categorizedResults={categorizedResults}
           flaggedIds={reviewTriage.flaggedIds}
           removedCount={reviewTriage.removedIds.length}
+          initialTab={dashboardTargetTab}
           onToggleFlagRecord={handleToggleFlagRecord}
           onRemoveRecord={handleRemoveDashboardRecord}
           onRestoreRemovedRecords={handleRestoreRemovedRecords}
           onOpenLibrary={() => setActiveSubTab('library')}
           onOpenUpload={() => setActiveSubTab('upload')}
+          onRunAutoMatch={handleTriggerAutoMatch}
+          isAutoMatchActive={isAutoMatchActive}
         />
       )}
     </div>

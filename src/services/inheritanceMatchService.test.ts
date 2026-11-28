@@ -10,12 +10,14 @@ import {
 import {
   analyzeNamePairDiff,
   applyMatchReviewRemoval,
+  autoMatchInheritanceRecords,
   buildGeographicalRecordInventory,
   categorizeInheritanceResults,
   computeLevenshteinDistance,
   computeMatchDiscrepancyReport,
   computeNameSimilarity,
   DEFAULT_MATCH_EXPORT_COLUMNS,
+  evaluateInheritorRecordHeuristic,
   filterConfirmedMatchesOnly,
   generateBulkInheritanceTemplateCsv,
   generateBulkInheritanceTemplateWorkbookBlob,
@@ -720,5 +722,79 @@ test('applyMatchReviewRemoval excludes removed match and unresolved IDs and upda
   assert.equal(filtered.summary.unresolvedCount, 0);
   assert.equal(filtered.summary.groupedCount, 1);
   assert.equal(filtered.groupedPotentialMatches[0].matchedRecordCount, 1);
+});
+
+test('autoMatchInheritanceRecords heuristic moves matches with similarity score > 90% to Confirmed', () => {
+  // Test evaluateInheritorRecordHeuristic directly on high-similarity pair (>90%)
+  const singleHighSim = evaluateInheritorRecordHeuristic(
+    { inheritorName: 'Tarek Hasan', fatherName: 'Abul Kalam' },
+    { ownerName: 'Tarek Hassan', fatherName: 'Abul Kalam' },
+    90
+  );
+  assert.ok(singleHighSim.similarityScore > 90, `Expected score > 90, got ${singleHighSim.similarityScore}`);
+  assert.equal(singleHighSim.isConfirmed, true);
+  assert.equal(singleHighSim.category, 'CONFIRMED');
+
+  // Test lower similarity pair (<90%) does not auto-confirm
+  const singleLowSim = evaluateInheritorRecordHeuristic(
+    { inheritorName: 'Abdul Karim', fatherName: 'Rahim Uddin' },
+    { ownerName: 'Abdul Karim', fatherName: 'Sadek Ali' },
+    90
+  );
+  assert.equal(singleLowSim.isConfirmed, false);
+  assert.notEqual(singleLowSim.category, 'CONFIRMED');
+
+  // Test autoMatchInheritanceRecords on entire certificate & tabular records set
+  const cert = parseInheritanceCertificateInput(
+    [
+      'HeirName,FatherName,Relation,Share',
+      'Abdul Karim,Rahim Uddin,Son,0.50',
+      'Tarek Hasan,Abul Kalam,Son,0.25',
+      'Rafiqul Islam,Jabbar Ali,Son,0.25',
+    ].join('\n'),
+    { certificateTitle: 'Auto-Match Test Certificate' }
+  );
+  assert.ok(cert);
+
+  const tabularRecords = parseLandRecordsForAreaText(
+    [
+      'KhatianNo,OwnerName,FatherName,DagNo,TotalLand',
+      '101,Abdul Karim,Rahim Uddin,201,1.00',
+      '102,Tarek Hassan,Abul Kalam,202,0.75',
+      '103,Rafiqul Islam,Sadek Ali,203,0.50',
+    ].join('\n'),
+    {
+      districtName: 'Cumilla',
+      upazilaName: 'Muradnagar',
+      unionName: 'Bangora',
+      mouzaNameEn: 'Bangora',
+      mouzaNameBn: 'বাঙ্গরা',
+      mouzaJlNo: '42',
+      surveyType: 'RS',
+      sourceUrl: 'https://eporcha.tech/survey-khatian?mouza_jl=42',
+    }
+  );
+
+  const inventory = buildGeographicalRecordInventory([], tabularRecords);
+
+  // Baseline categorization: Tarek Hasan has nameSim 0.925 < 0.94 so baseline categorizes as PARTIAL
+  const baseline = categorizeInheritanceResults([cert], inventory);
+  assert.equal(baseline.confirmedMatches.length, 1); // Only Abdul Karim
+  assert.equal(baseline.partialMatches.length, 1); // Tarek Hasan is partial in baseline
+
+  // Running autoMatchInheritanceRecords with >90% threshold moves Tarek Hasan to Confirmed
+  const autoMatchResult = autoMatchInheritanceRecords([cert], inventory, {
+    similarityThreshold: 90,
+  });
+
+  assert.equal(autoMatchResult.confirmedMatches.length, 2); // Both Abdul Karim & Tarek Hasan confirmed
+  assert.equal(autoMatchResult.summary.promotedToConfirmedCount, 1);
+  assert.equal(autoMatchResult.summary.partialCount, 0);
+  assert.ok(
+    autoMatchResult.confirmedMatches.some(
+      (m) => m.matchedPersonName === 'Tarek Hasan' && m.matchCategory === 'CONFIRMED'
+    )
+  );
+  assert.ok(autoMatchResult.feedbackMessage.includes('moved to \'Confirmed\''));
 });
 

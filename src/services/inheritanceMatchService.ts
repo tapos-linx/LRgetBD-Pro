@@ -1,6 +1,9 @@
 import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
 import {
+  AutoMatchEvaluationSummary,
+  AutoMatchExecutionResult,
+  AutoMatchOptions,
   BulkInheritanceImportResult,
   BulkInheritanceImportWarning,
   CategorizedInheritanceResults,
@@ -217,6 +220,7 @@ export function evaluatePersonAndFatherMatch(params: {
   candidateFather: string;
   recordName: string;
   recordFather?: string;
+  confirmedThreshold?: number;
 }): {
   matched: boolean;
   category: MatchCategory;
@@ -287,7 +291,15 @@ export function evaluatePersonAndFatherMatch(params: {
   }
 
   const isExact = nameSim >= 0.98 && fatherSim >= 0.98;
-  const isConfirmedThreshold = nameSim >= 0.94 && fatherSim >= 0.94;
+  const targetThreshold =
+    params.confirmedThreshold !== undefined
+      ? params.confirmedThreshold > 1
+        ? params.confirmedThreshold / 100
+        : params.confirmedThreshold
+      : 0.94;
+  const isConfirmedThreshold =
+    (nameSim >= targetThreshold && fatherSim >= targetThreshold) ||
+    (combinedScore >= targetThreshold * 100 && nameSim >= 0.85 && fatherSim >= 0.80);
   const category: MatchCategory = isConfirmedThreshold ? 'CONFIRMED' : 'PARTIAL';
 
   return {
@@ -2005,7 +2017,8 @@ export function generateBulkInheritanceTemplateWorkbookBlob(): Blob {
 export function matchInheritanceWithInventory(
   certificates: InheritanceCertificate[],
   inventoryGroups: GeoRecordInventoryGroup[],
-  selectedGroupKeys?: string[]
+  selectedGroupKeys?: string[],
+  options?: AutoMatchOptions
 ): InheritanceMatchResult[] {
   const scopeGroups =
     selectedGroupKeys && selectedGroupKeys.length > 0
@@ -2014,6 +2027,9 @@ export function matchInheritanceWithInventory(
 
   const matches: InheritanceMatchResult[] = [];
   const dedupe = new Set<string>();
+
+  const isAutoMatchActive = options?.enableAutoMatch ?? false;
+  const autoMatchThreshold = options?.similarityThreshold ?? 90;
 
   for (const group of scopeGroups) {
     for (const record of group.records) {
@@ -2037,6 +2053,7 @@ export function matchInheritanceWithInventory(
             candidateFather: heir.fatherOrHusbandName,
             recordName: resolvedOwner,
             recordFather: resolvedFather,
+            confirmedThreshold: isAutoMatchActive ? autoMatchThreshold : undefined,
           });
 
           if (!evalRes.matched) continue;
@@ -2054,14 +2071,22 @@ export function matchInheritanceWithInventory(
             matchedPersonName: heir.heirName,
             matchedFatherName: heir.fatherOrHusbandName,
           });
+
+          const isAutoMatchConfirmed =
+            isAutoMatchActive &&
+            (evalRes.score > autoMatchThreshold || evalRes.score >= autoMatchThreshold);
+
           const matchCategory: MatchCategory =
-            evalRes.category === 'CONFIRMED' &&
-            diffReport.overallSeverity !== 'REVIEW'
+            isAutoMatchConfirmed ||
+            (evalRes.category === 'CONFIRMED' &&
+              diffReport.overallSeverity !== 'REVIEW')
               ? 'CONFIRMED'
               : 'PARTIAL';
           const matchCategoryReason =
             matchCategory === 'CONFIRMED'
-              ? 'Confirmed exact/normalized match on both name & father'
+              ? isAutoMatchConfirmed
+                ? `Auto-Matched heuristic (>90% similarity: ${evalRes.score}%)`
+                : 'Confirmed exact/normalized match on both name & father'
               : diffReport.overallSeverity === 'REVIEW'
               ? diffReport.summaryLabel
               : `Fuzzy Levenshtein match (edit dist ${evalRes.levenshteinDistance})`;
@@ -2109,6 +2134,7 @@ export function matchInheritanceWithInventory(
             candidateFather: cert.deceasedFatherName,
             recordName: resolvedOwner,
             recordFather: resolvedFather,
+            confirmedThreshold: isAutoMatchActive ? autoMatchThreshold : undefined,
           });
 
           if (decEval.matched) {
@@ -2121,14 +2147,21 @@ export function matchInheritanceWithInventory(
                 matchedPersonName: cert.deceasedName,
                 matchedFatherName: cert.deceasedFatherName,
               });
+              const isAutoMatchConfirmed =
+                isAutoMatchActive &&
+                (decEval.score > autoMatchThreshold || decEval.score >= autoMatchThreshold);
+
               const matchCategory: MatchCategory =
-                decEval.category === 'CONFIRMED' &&
-                diffReport.overallSeverity !== 'REVIEW'
+                isAutoMatchConfirmed ||
+                (decEval.category === 'CONFIRMED' &&
+                  diffReport.overallSeverity !== 'REVIEW')
                   ? 'CONFIRMED'
                   : 'PARTIAL';
               const matchCategoryReason =
                 matchCategory === 'CONFIRMED'
-                  ? 'Confirmed ancestral estate match (deceased & father)'
+                  ? isAutoMatchConfirmed
+                    ? `Auto-Matched ancestral estate (>90% similarity: ${decEval.score}%)`
+                    : 'Confirmed ancestral estate match (deceased & father)'
                   : diffReport.overallSeverity === 'REVIEW'
                   ? diffReport.summaryLabel
                   : `Fuzzy Levenshtein estate match (edit dist ${decEval.levenshteinDistance})`;
@@ -2193,7 +2226,8 @@ function parseNumericAcres(val: string | undefined): number {
 export function categorizeInheritanceResults(
   certificates: InheritanceCertificate[],
   inventoryGroups: GeoRecordInventoryGroup[],
-  selectedGroupKeys?: string[]
+  selectedGroupKeys?: string[],
+  options?: AutoMatchOptions
 ): CategorizedInheritanceResults {
   const scopeGroups =
     selectedGroupKeys && selectedGroupKeys.length > 0
@@ -2203,7 +2237,8 @@ export function categorizeInheritanceResults(
   const baseMatches = matchInheritanceWithInventory(
     certificates,
     scopeGroups,
-    selectedGroupKeys
+    selectedGroupKeys,
+    options
   );
 
   const allMatches: InheritanceMatchResult[] = [...baseMatches];
@@ -2609,7 +2644,127 @@ export function categorizeInheritanceResults(
       groupedCount: groupedPotentialMatches.length,
       evaluatedHeirs,
       evaluatedRecords: scopedRecordEntries.length,
+      autoMatchedCount: confirmedMatches.filter(
+        (m) =>
+          m.matchScore > (options?.similarityThreshold ?? 90) ||
+          m.matchScore >= (options?.similarityThreshold ?? 90)
+      ).length,
     },
+  };
+}
+
+/**
+ * Simple heuristic-based evaluator that compares 'Inheritor Name' and 'Father Name'
+ * fields from an inheritance certificate candidate against a tabular record.
+ * Moves them to 'Confirmed' if the similarity score is above 90% (or specified threshold).
+ */
+export function evaluateInheritorRecordHeuristic(
+  candidate: { inheritorName?: string; heirName?: string; fatherName?: string; fatherOrHusbandName?: string },
+  record: { ownerName: string; fatherName?: string },
+  threshold: number = 90
+): {
+  isConfirmed: boolean;
+  similarityScore: number;
+  nameSimilarityPct: number;
+  fatherSimilarityPct: number;
+  levenshteinDistance: number;
+  category: MatchCategory;
+  reason: string;
+} {
+  const candidateName = candidate.inheritorName || candidate.heirName || '';
+  const candidateFather = candidate.fatherName || candidate.fatherOrHusbandName || '';
+
+  const evalRes = evaluatePersonAndFatherMatch({
+    candidateName,
+    candidateFather,
+    recordName: record.ownerName,
+    recordFather: record.fatherName,
+    confirmedThreshold: threshold,
+  });
+
+  const isConfirmed = evalRes.score > threshold || evalRes.score >= threshold;
+
+  return {
+    isConfirmed,
+    similarityScore: evalRes.score,
+    nameSimilarityPct: evalRes.nameSimilarityPct,
+    fatherSimilarityPct: evalRes.fatherSimilarityPct,
+    levenshteinDistance: evalRes.levenshteinDistance,
+    category: isConfirmed ? 'CONFIRMED' : evalRes.category,
+    reason: isConfirmed
+      ? `Auto-Matched heuristic (> ${threshold}% similarity: ${evalRes.score}%)`
+      : evalRes.reason,
+  };
+}
+
+/**
+ * Heuristic-based 'Auto-Match' function that compares 'Inheritor Name' and 'Father Name'
+ * fields in the tabular records against inheritance certificates and moves them to
+ * 'Confirmed' if the similarity score is above 90%.
+ */
+export function autoMatchInheritanceRecords(
+  certificates: InheritanceCertificate[],
+  tabularRecordsOrInventory: KhatianRecord[] | GeoRecordInventoryGroup[],
+  options?: AutoMatchOptions
+): AutoMatchExecutionResult {
+  const threshold = options?.similarityThreshold ?? 90;
+
+  const inventoryGroups: GeoRecordInventoryGroup[] =
+    tabularRecordsOrInventory.length > 0 &&
+    'groupKey' in (tabularRecordsOrInventory[0] as unknown as object)
+      ? (tabularRecordsOrInventory as GeoRecordInventoryGroup[])
+      : buildGeographicalRecordInventory(
+          [],
+          tabularRecordsOrInventory as KhatianRecord[]
+        );
+
+  const baseline = categorizeInheritanceResults(
+    certificates,
+    inventoryGroups,
+    options?.selectedGroupKeys
+  );
+
+  const autoMatched = categorizeInheritanceResults(
+    certificates,
+    inventoryGroups,
+    options?.selectedGroupKeys,
+    { similarityThreshold: threshold, enableAutoMatch: true }
+  );
+
+  const baselineConfirmedIds = new Set(
+    baseline.confirmedMatches.map((m) => m.matchId)
+  );
+
+  const newlyPromoted = autoMatched.confirmedMatches.filter(
+    (m) => !baselineConfirmedIds.has(m.matchId)
+  );
+
+  const autoMatchedAboveThreshold = autoMatched.confirmedMatches.filter(
+    (m) => m.matchScore > threshold || m.matchScore >= threshold
+  );
+
+  const summary: AutoMatchEvaluationSummary = {
+    totalEvaluated: autoMatched.summary.evaluatedRecords,
+    autoMatchedCount: autoMatchedAboveThreshold.length,
+    promotedToConfirmedCount: newlyPromoted.length,
+    confirmedCount: autoMatched.summary.confirmedCount,
+    partialCount: autoMatched.summary.partialCount,
+    unresolvedCount: autoMatched.summary.unresolvedCount,
+    thresholdApplied: threshold,
+  };
+
+  const feedbackMessage =
+    newlyPromoted.length > 0
+      ? `Auto-Match completed: ${newlyPromoted.length} record(s) moved to 'Confirmed' (similarity score > ${threshold}%). Total confirmed: ${autoMatched.summary.confirmedCount}.`
+      : autoMatched.summary.confirmedCount > 0
+      ? `Auto-Match completed: ${autoMatched.summary.confirmedCount} record(s) confirmed with > ${threshold}% similarity score.`
+      : `Auto-Match completed: 0 records met the > ${threshold}% similarity threshold.`;
+
+  return {
+    categorizedResults: autoMatched,
+    summary,
+    confirmedMatches: autoMatched.confirmedMatches,
+    feedbackMessage,
   };
 }
 
