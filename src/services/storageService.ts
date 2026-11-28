@@ -1,4 +1,5 @@
 import {
+  InheritanceCertificate,
   KhatianRecord,
   ProxyConfig,
   QueueTask,
@@ -9,10 +10,11 @@ import {
 import { detectDefaultTransportMode } from './eporchaTechClient';
 
 const DB_NAME = 'LandArchiveBD_v2';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const BLOB_STORE = 'lr_eporcha_blobs_v2';
 const ALIAS_BLOB_STORE = 'lr_verified_blobs';
 const RECORD_STORE = 'lr_eporcha_records_v2';
+const INHERITANCE_CERT_STORE = 'lr_inheritance_certificates_v1';
 
 const QUEUE_STORAGE_KEY = 'lr_eporcha_queue_v2';
 const PROXY_CONFIG_KEY = 'lr_eporcha_proxy_config_v2';
@@ -36,6 +38,11 @@ function openDatabase(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(RECORD_STORE)) {
         db.createObjectStore(RECORD_STORE, { keyPath: 'recordId' });
+      }
+      if (!db.objectStoreNames.contains(INHERITANCE_CERT_STORE)) {
+        db.createObjectStore(INHERITANCE_CERT_STORE, {
+          keyPath: 'certificateId',
+        });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -237,6 +244,126 @@ export async function clearExtractedKhatianRecords(): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(RECORD_STORE, 'readwrite');
     tx.objectStore(RECORD_STORE).clear();
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
+export async function saveInheritanceCertificate(
+  cert: InheritanceCertificate
+): Promise<void> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(INHERITANCE_CERT_STORE, 'readwrite');
+    tx.objectStore(INHERITANCE_CERT_STORE).put(cert);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
+export async function saveInheritanceCertificatesBulk(
+  certs: InheritanceCertificate[]
+): Promise<void> {
+  if (certs.length === 0) return;
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(INHERITANCE_CERT_STORE, 'readwrite');
+    const store = tx.objectStore(INHERITANCE_CERT_STORE);
+    for (const cert of certs) {
+      store.put(cert);
+    }
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
+export async function getAllInheritanceCertificates(): Promise<
+  InheritanceCertificate[]
+> {
+  try {
+    const db = await openDatabase();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(INHERITANCE_CERT_STORE, 'readonly');
+      const req = tx.objectStore(INHERITANCE_CERT_STORE).getAll();
+      req.onsuccess = () => {
+        db.close();
+        const items = (req.result as InheritanceCertificate[]) || [];
+        items.sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
+        resolve(items);
+      };
+      req.onerror = () => {
+        db.close();
+        reject(req.error);
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function deleteInheritanceCertificate(
+  certificateId: string
+): Promise<void> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(INHERITANCE_CERT_STORE, 'readwrite');
+    tx.objectStore(INHERITANCE_CERT_STORE).delete(certificateId);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
+export async function deleteInheritanceCertificatesBulk(
+  certificateIds: string[]
+): Promise<void> {
+  if (certificateIds.length === 0) return;
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(INHERITANCE_CERT_STORE, 'readwrite');
+    const store = tx.objectStore(INHERITANCE_CERT_STORE);
+    for (const id of certificateIds) {
+      store.delete(id);
+    }
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
+export async function clearAllInheritanceCertificates(): Promise<void> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(INHERITANCE_CERT_STORE, 'readwrite');
+    tx.objectStore(INHERITANCE_CERT_STORE).clear();
     tx.oncomplete = () => {
       db.close();
       resolve();

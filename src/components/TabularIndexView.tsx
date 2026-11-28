@@ -37,6 +37,7 @@ export const TabularIndexView: React.FC<TabularIndexViewProps> = ({
     return (
       r.khatianNo.toLowerCase().includes(q) ||
       r.ownerName.toLowerCase().includes(q) ||
+      (r.fatherName || '').toLowerCase().includes(q) ||
       r.dagNo.toLowerCase().includes(q) ||
       r.mouzaNameEn.toLowerCase().includes(q) ||
       r.mouzaNameBn.includes(searchQuery) ||
@@ -88,6 +89,7 @@ export const TabularIndexView: React.FC<TabularIndexViewProps> = ({
       'Survey',
       'Khatian_No',
       'Owner_Name',
+      'Father_Name',
       'Dag_No',
       'Total_Land_Acres',
       'Source_URL',
@@ -104,6 +106,7 @@ export const TabularIndexView: React.FC<TabularIndexViewProps> = ({
         r.surveyType,
         r.khatianNo,
         `"${r.ownerName.replace(/"/g, '""')}"`,
+        `"${(r.fatherName || '').replace(/"/g, '""')}"`,
         `"${r.dagNo.replace(/"/g, '""')}"`,
         r.totalLandAcres,
         r.sourceUrl,
@@ -305,6 +308,7 @@ export const TabularIndexView: React.FC<TabularIndexViewProps> = ({
                   <th className="py-3 px-4">Survey</th>
                   <th className="py-3 px-4">খতিয়ান নম্বর (Khatian)</th>
                   <th className="py-3 px-4">মালিক / দলিলধারী (Owner)</th>
+                  <th className="py-3 px-4">পিতা / স্বামী (Father)</th>
                   <th className="py-3 px-4">দাগ নম্বর (Dag List)</th>
                   <th className="py-3 px-4 text-right">মোট জমি (Acres)</th>
                   <th className="py-3 px-4 text-right">Source</th>
@@ -327,6 +331,9 @@ export const TabularIndexView: React.FC<TabularIndexViewProps> = ({
                     </td>
                     <td className="py-3 px-4 font-bn text-slate-200">
                       {rec.ownerName}
+                    </td>
+                    <td className="py-3 px-4 font-bn text-slate-300">
+                      {rec.fatherName || '—'}
                     </td>
                     <td className="py-3 px-4 font-mono-tabular text-slate-300">
                       {rec.dagNo}

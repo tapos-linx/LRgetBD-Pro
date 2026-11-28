@@ -97,6 +97,41 @@ export async function computeSha256Hex(buffer: ArrayBuffer): Promise<string> {
   return createHash('sha256').update(new Uint8Array(buffer)).digest('hex');
 }
 
+export function splitOwnerAndFatherName(
+  rawOwner: string,
+  explicitFather?: string
+): { ownerName: string; fatherName?: string } {
+  const cleanExplicit = (explicitFather || '').trim();
+  let owner = (rawOwner || '').trim();
+
+  if (!owner) {
+    return {
+      ownerName: 'N/A',
+      fatherName: cleanExplicit || undefined,
+    };
+  }
+
+  // Extract inline Bengali/English guardian markers if explicit father is missing
+  // e.g. "আব্দুল করিম (পিতা: মৃত রহিম উদ্দিন)", "আব্দুল করিম, পিতা- রহিম", "Abdul Karim s/o Rahim Uddin"
+  const inlineMatch = owner.match(
+    /^(.*?)(?:\s*[\(,;|\-]\s*|\s+)(?:পিতার?\s*নাম|পিতা|স্বামী|মাতা|অভিভাবক|father(?:'s)?\s*name|father|husband|guardian|s\/o|d\/o|w\/o|c\/o)\s*[:ঃ\-–.]*\s*([^)\n]+)\)?\s*$/i
+  );
+
+  if (inlineMatch) {
+    const parsedOwner = inlineMatch[1].replace(/[\s,;|\-–]+$/g, '').trim();
+    const parsedFather = inlineMatch[2].replace(/[\s)]+$/g, '').trim();
+    return {
+      ownerName: parsedOwner || owner,
+      fatherName: cleanExplicit || parsedFather || undefined,
+    };
+  }
+
+  return {
+    ownerName: owner,
+    fatherName: cleanExplicit || undefined,
+  };
+}
+
 export function extractStructuredRecordsFromText(
   text: string,
   ctx: ValidationContext
@@ -125,15 +160,41 @@ export function extractStructuredRecordsFromText(
         const khatianNo = String(
           item.khatian_no ?? item.khatianNo ?? item.khatian ?? item.no ?? ''
         ).trim();
-        const ownerName = String(
-          item.owner_name ?? item.ownerName ?? item.owner ?? item.malik ?? ''
+        const rawOwner = String(
+          item.owner_name ??
+            item.ownerName ??
+            item.owner ??
+            item.malik ??
+            item.name ??
+            ''
+        ).trim();
+        const rawFather = String(
+          item.father_name ??
+            item.fatherName ??
+            item.father_or_husband ??
+            item.fatherOrHusband ??
+            item.father ??
+            item.pita ??
+            item.guardian_name ??
+            item.guardian ??
+            item['পিতা'] ??
+            item['পিতার নাম'] ??
+            ''
         ).trim();
         const dagNo = String(item.dag_no ?? item.dagNo ?? item.dag ?? '').trim();
         const totalLand = String(
           item.total_land ?? item.totalLand ?? item.land ?? item.acres ?? ''
         ).trim();
+        const sharePortion = String(
+          item.share ?? item.share_portion ?? item.sharePortion ?? item.ongsho ?? ''
+        ).trim();
 
-        if (khatianNo && (ownerName || dagNo)) {
+        const { ownerName, fatherName } = splitOwnerAndFatherName(
+          rawOwner,
+          rawFather
+        );
+
+        if (khatianNo && (rawOwner || dagNo)) {
           records.push({
             recordId: `${ctx.mouzaJlNo}_${ctx.surveyType}_${khatianNo}_${idx}`,
             districtName: ctx.districtName,
@@ -144,7 +205,9 @@ export function extractStructuredRecordsFromText(
             mouzaJlNo: ctx.mouzaJlNo,
             surveyType: ctx.surveyType,
             khatianNo,
-            ownerName: ownerName || 'N/A',
+            ownerName,
+            ...(fatherName ? { fatherName } : {}),
+            ...(sharePortion ? { sharePortion } : {}),
             dagNo: dagNo || 'N/A',
             totalLandAcres: totalLand || 'N/A',
             sourceUrl: ctx.sourceUrl,
@@ -180,9 +243,24 @@ export function extractStructuredRecordsFromText(
       cells.push(stripTags(cellMatch[1]));
     }
     if (cells.length >= 3) {
-      const [col0, col1, col2, col3] = cells;
+      const col0 = cells[0];
       const isKhatianNumber = /^[\d\u09E6-\u09EF/-]+$/.test(col0.trim());
-      if (isKhatianNumber && col0 && col1) {
+      if (isKhatianNumber && col0 && cells[1]) {
+        // Detect 5+ column table where col2 is father/guardian name (letters, not purely numeric dag list)
+        const hasDedicatedFatherCol =
+          cells.length >= 5 &&
+          !/^[\d\u09E6-\u09EF,\s/-]+$/.test(cells[2].trim()) &&
+          cells[2].trim().length > 1;
+
+        const rawOwner = cells[1];
+        const explicitFather = hasDedicatedFatherCol ? cells[2] : undefined;
+        const { ownerName, fatherName } = splitOwnerAndFatherName(
+          rawOwner,
+          explicitFather
+        );
+        const dagCol = hasDedicatedFatherCol ? cells[3] : cells[2];
+        const landCol = hasDedicatedFatherCol ? cells[4] : cells[3];
+
         records.push({
           recordId: `${ctx.mouzaJlNo}_${ctx.surveyType}_${col0}_${rowIndex}`,
           districtName: ctx.districtName,
@@ -193,9 +271,10 @@ export function extractStructuredRecordsFromText(
           mouzaJlNo: ctx.mouzaJlNo,
           surveyType: ctx.surveyType,
           khatianNo: col0,
-          ownerName: col1,
-          dagNo: col2 || 'N/A',
-          totalLandAcres: col3 || 'N/A',
+          ownerName,
+          ...(fatherName ? { fatherName } : {}),
+          dagNo: dagCol || 'N/A',
+          totalLandAcres: landCol || 'N/A',
           sourceUrl: ctx.sourceUrl,
           extractedAt: nowIso,
         });

@@ -162,10 +162,244 @@ export interface KhatianRecord {
   surveyType: SurveyType;
   khatianNo: string;
   ownerName: string;
+  fatherName?: string;
+  ownerAddress?: string;
+  sharePortion?: string;
   dagNo: string;
   totalLandAcres: string;
   sourceUrl: string;
   extractedAt: string;
+}
+
+export interface InheritanceHeirRecord {
+  heirId: string;
+  certificateId: string;
+  heirName: string;
+  fatherOrHusbandName: string;
+  relation: string;
+  sharePortion?: string;
+  nidOrNotes?: string;
+}
+
+export interface InheritanceCertificate {
+  certificateId: string;
+  certificateTitle: string;
+  fileName: string;
+  fileType: 'JSON' | 'CSV' | 'EXCEL' | 'TEXT' | 'HTML' | 'PDF_TEXT' | 'MANUAL';
+  deceasedName: string;
+  deceasedFatherName?: string;
+  issuingAuthority?: string;
+  uploadedAt: string;
+  heirs: InheritanceHeirRecord[];
+}
+
+export interface BulkInheritanceImportWarning {
+  sheetName: string;
+  rowNumber: number;
+  heirName: string;
+  reason: string;
+}
+
+export interface BulkInheritanceImportResult {
+  certificates: InheritanceCertificate[];
+  sheetCount: number;
+  totalRowsScanned: number;
+  importedHeirCount: number;
+  skippedRowCount: number;
+  missingFatherWarningCount: number;
+  warnings: BulkInheritanceImportWarning[];
+}
+
+export interface GeoRecordInventoryGroup {
+  groupKey: string;
+  geographicalName: string;
+  districtName: string;
+  upazilaName: string;
+  unionName: string;
+  mouzaNameEn: string;
+  mouzaNameBn: string;
+  mouzaJlNo: string;
+  surveys: SurveyType[];
+  downloadedFileCount: number;
+  khatianRecordCount: number;
+  records: KhatianRecord[];
+  downloadedFiles: QueueTask[];
+}
+
+export type InheritanceMatchType =
+  | 'EXACT_NAME_AND_FATHER'
+  | 'FUZZY_NAME_AND_FATHER'
+  | 'DECEASED_AND_FATHER'
+  | 'PARTIAL_NAME_ONLY';
+
+export type MatchCategory = 'CONFIRMED' | 'PARTIAL' | 'UNRESOLVED';
+
+export type NameDiffTag =
+  | 'EXACT'
+  | 'HONORIFIC_ONLY'
+  | 'SPELLING_VARIATION'
+  | 'MIDDLE_NAME_OMISSION'
+  | 'TOKEN_MISMATCH';
+
+export interface NameDiffSegment {
+  text: string;
+  status: 'MATCHED' | 'VARIATION' | 'MISSING' | 'EXTRA' | 'HONORIFIC';
+}
+
+export interface FieldNameDiff {
+  tag: NameDiffTag;
+  hasDiscrepancy: boolean;
+  summary: string;
+  recordTokens: NameDiffSegment[];
+  certificateTokens: NameDiffSegment[];
+}
+
+export interface MatchDiscrepancyReport {
+  overallSeverity: 'NONE' | 'LOW' | 'REVIEW';
+  discrepancyCount: number;
+  summaryLabel: string;
+  personDiff: FieldNameDiff;
+  fatherDiff: FieldNameDiff;
+}
+
+export interface InheritanceMatchResult {
+  matchId: string;
+  geographicalName: string;
+  districtName: string;
+  upazilaName: string;
+  unionName: string;
+  mouzaNameEn: string;
+  mouzaNameBn: string;
+  mouzaJlNo: string;
+  surveyType: SurveyType;
+  khatianNo: string;
+  dagNo: string;
+  totalLandAcres: string;
+  recordId: string;
+  recordOwnerName: string;
+  recordFatherName: string;
+  certificateId: string;
+  certificateTitle: string;
+  deceasedName: string;
+  matchedRole: 'HEIR' | 'DECEASED';
+  matchedPersonName: string;
+  matchedFatherName: string;
+  relation: string;
+  sharePortion: string;
+  matchScore: number;
+  matchType: InheritanceMatchType;
+  matchCategory?: MatchCategory;
+  matchCategoryReason?: string;
+  nameSimilarityPct?: number;
+  fatherSimilarityPct?: number;
+  levenshteinEditDistance?: number;
+  diffReport?: MatchDiscrepancyReport;
+  sourceUrl: string;
+}
+
+export interface PotentialMatchGroup {
+  groupId: string;
+  category: MatchCategory;
+  subjectName: string;
+  subjectFatherName: string;
+  subjectRole: 'HEIR' | 'DECEASED';
+  certificateId: string;
+  certificateTitle: string;
+  deceasedName: string;
+  relation: string;
+  sharePortion: string;
+  bestScore: number;
+  minLevenshteinDistance: number;
+  matchedRecordCount: number;
+  totalLandAcresSum: string;
+  matches: InheritanceMatchResult[];
+}
+
+export type UnresolvedReason =
+  | 'NO_KHATIAN_CANDIDATE'
+  | 'FATHER_NAME_CONFLICT'
+  | 'LOW_FUZZY_SCORE'
+  | 'MISSING_FATHER_FIELD'
+  | 'UNCLAIMED_KHATIAN_RECORD';
+
+export interface UnresolvedInheritanceItem {
+  unresolvedId: string;
+  itemSource: 'CERTIFICATE_SUBJECT' | 'KHATIAN_RECORD';
+  reason: UnresolvedReason;
+  reasonLabel: string;
+  subjectName: string;
+  subjectFatherName: string;
+  certificateId?: string;
+  certificateTitle?: string;
+  deceasedName?: string;
+  relation?: string;
+  geographicalName?: string;
+  surveyType?: SurveyType;
+  khatianNo?: string;
+  dagNo?: string;
+  totalLandAcres?: string;
+  bestCandidateName?: string;
+  bestCandidateFather?: string;
+  bestCandidateKhatian?: string;
+  bestScore?: number;
+  levenshteinDistance?: number;
+  sourceUrl?: string;
+}
+
+export interface CategorizedInheritanceResults {
+  confirmedMatches: InheritanceMatchResult[];
+  partialMatches: InheritanceMatchResult[];
+  allMatches: InheritanceMatchResult[];
+  groupedPotentialMatches: PotentialMatchGroup[];
+  unresolvedItems: UnresolvedInheritanceItem[];
+  summary: {
+    confirmedCount: number;
+    partialCount: number;
+    unresolvedCount: number;
+    groupedCount: number;
+    evaluatedHeirs: number;
+    evaluatedRecords: number;
+  };
+}
+
+export type MatchExportColumnKey =
+  | 'geographicalName'
+  | 'districtName'
+  | 'upazilaName'
+  | 'mouzaNameBn'
+  | 'mouzaNameEn'
+  | 'mouzaJlNo'
+  | 'surveyType'
+  | 'khatianNo'
+  | 'dagNo'
+  | 'totalLandAcres'
+  | 'recordOwnerName'
+  | 'recordFatherName'
+  | 'certificateTitle'
+  | 'deceasedName'
+  | 'matchedRole'
+  | 'matchedPersonName'
+  | 'matchedFatherName'
+  | 'relation'
+  | 'sharePortion'
+  | 'matchCategory'
+  | 'matchType'
+  | 'matchScore'
+  | 'diffSummary'
+  | 'sourceUrl';
+
+export interface MatchExportColumnConfig {
+  key: MatchExportColumnKey;
+  defaultHeader: string;
+  customHeader: string;
+  enabled: boolean;
+  weight?: number;
+}
+
+export interface MatchExportOptions {
+  reportTitle: string;
+  orientation: 'landscape' | 'portrait';
+  includeSummaryHeader: boolean;
 }
 
 export interface VerifiedBlobRecord {

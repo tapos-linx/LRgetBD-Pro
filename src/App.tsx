@@ -24,6 +24,7 @@ import {
   BookStyleConfig,
   ConcurrencyTunerTelemetry,
   EporchaEndpointType,
+  InheritanceCertificate,
   KhatianRecord,
   MouzaNode,
   ProxyConfig,
@@ -44,15 +45,21 @@ import {
   isCapacitorNativeRuntime,
 } from './services/eporchaTechClient';
 import {
+  clearAllInheritanceCertificates,
   clearAllVerifiedPdfBlobs,
   clearExtractedKhatianRecords,
+  deleteInheritanceCertificate,
+  deleteInheritanceCertificatesBulk,
   getAllExtractedKhatianRecords,
+  getAllInheritanceCertificates,
   getAllVerifiedBlobTaskIds,
   loadPersistedQueue,
   loadProxyConfig,
   loadSchedulerConfig,
   loadSmartPauseConfig,
   saveExtractedKhatianRecords,
+  saveInheritanceCertificate,
+  saveInheritanceCertificatesBulk,
   savePersistedQueue,
   saveProxyConfig,
   saveSchedulerConfig,
@@ -96,12 +103,19 @@ import { QueueConsoleView } from './components/QueueConsoleView';
 import { PortalAlertsView } from './components/PortalAlertsView';
 import { IntegrityHealthView } from './components/IntegrityHealthView';
 import { TabularIndexView } from './components/TabularIndexView';
+import { MatchWorkspaceView } from './components/MatchWorkspaceView';
 import { ArchitectureDocsView } from './components/ArchitectureDocsView';
 import { useCascadingGeo } from './hooks/useCascadingGeo';
 import { NationwideAreaSelection } from './components/NationwideAreaSelection';
 import { SmartBatchScheduler } from './components/SmartBatchScheduler';
 
-type ActiveWorkspaceTab = 'extractor' | 'queue' | 'integrity' | 'index' | 'docs';
+type ActiveWorkspaceTab =
+  | 'extractor'
+  | 'queue'
+  | 'integrity'
+  | 'index'
+  | 'match'
+  | 'docs';
 
 export default function App() {
   // Navigation & Modal State
@@ -162,6 +176,9 @@ export default function App() {
   const [isBundlingZip, setIsBundlingZip] = useState(false);
   const [lastBundleStatus, setLastBundleStatus] = useState<string | null>(null);
   const [tabularRecords, setTabularRecords] = useState<KhatianRecord[]>([]);
+  const [inheritanceCertificates, setInheritanceCertificates] = useState<
+    InheritanceCertificate[]
+  >([]);
 
   // Portal Connectivity State
   const [portalHealth, setPortalHealth] = useState<{
@@ -291,9 +308,10 @@ export default function App() {
     setActiveTaskId(null);
   };
 
-  // Load IndexedDB records, lightweight blob task IDs & check portal health on mount
+  // Load IndexedDB records, lightweight blob task IDs, certificates & check portal health on mount
   useEffect(() => {
     getAllExtractedKhatianRecords().then(setTabularRecords);
+    getAllInheritanceCertificates().then(setInheritanceCertificates);
     getAllVerifiedBlobTaskIds().then((ids) => {
       setVerifiedBlobTaskIds(new Set(ids));
     });
@@ -873,6 +891,42 @@ export default function App() {
     setTabularRecords([]);
   };
 
+  const handleSaveCertificate = async (cert: InheritanceCertificate) => {
+    await saveInheritanceCertificate(cert);
+    const updated = await getAllInheritanceCertificates();
+    setInheritanceCertificates(updated);
+  };
+
+  const handleSaveCertificatesBulk = async (certs: InheritanceCertificate[]) => {
+    if (certs.length === 0) return;
+    await saveInheritanceCertificatesBulk(certs);
+    const updated = await getAllInheritanceCertificates();
+    setInheritanceCertificates(updated);
+  };
+
+  const handleDeleteCertificate = async (certificateId: string) => {
+    await deleteInheritanceCertificate(certificateId);
+    const updated = await getAllInheritanceCertificates();
+    setInheritanceCertificates(updated);
+  };
+
+  const handleDeleteCertificatesBulk = async (certificateIds: string[]) => {
+    if (certificateIds.length === 0) return;
+    await deleteInheritanceCertificatesBulk(certificateIds);
+    const updated = await getAllInheritanceCertificates();
+    setInheritanceCertificates(updated);
+  };
+
+  const handleClearCertificates = async () => {
+    await clearAllInheritanceCertificates();
+    setInheritanceCertificates([]);
+  };
+
+  const handleRefreshRecordsFromDb = async () => {
+    const updated = await getAllExtractedKhatianRecords();
+    setTabularRecords(updated);
+  };
+
   useEffect(() => {
     const unsubscribe = initAuth((user) => {
       setCurrentUser(user);
@@ -910,6 +964,7 @@ export default function App() {
               { id: 'queue', label: `Live Queue (${tasks.length})` },
               { id: 'integrity', label: 'Integrity Health' },
               { id: 'index', label: `Tabular Index (${tabularRecords.length})` },
+              { id: 'match', label: 'MATCH' },
               { id: 'docs', label: 'Architecture' },
             ].map((tab) => {
               const isActive = activeTab === tab.id;
@@ -1010,6 +1065,7 @@ export default function App() {
           { id: 'queue', label: `Queue (${tasks.length})` },
           { id: 'integrity', label: 'Integrity' },
           { id: 'index', label: `Index (${tabularRecords.length})` },
+          { id: 'match', label: 'MATCH' },
           { id: 'docs', label: 'Docs' },
         ].map((item) => {
           const isActive = activeTab === item.id;
@@ -1580,6 +1636,24 @@ export default function App() {
               records={tabularRecords}
               onImportRecords={handleImportRecords}
               onClearRecords={handleClearRecords}
+            />
+          </div>
+        )}
+
+        {activeTab === 'match' && (
+          <div key="view-match" className="workspace-view-enter">
+            <MatchWorkspaceView
+              tasks={tasks}
+              tabularRecords={tabularRecords}
+              verifiedBlobTaskIds={verifiedBlobTaskIds}
+              certificates={inheritanceCertificates}
+              onImportRecords={handleImportRecords}
+              onSaveCertificate={handleSaveCertificate}
+              onSaveCertificatesBulk={handleSaveCertificatesBulk}
+              onDeleteCertificate={handleDeleteCertificate}
+              onDeleteCertificatesBulk={handleDeleteCertificatesBulk}
+              onClearCertificates={handleClearCertificates}
+              onRefreshRecordsFromDb={handleRefreshRecordsFromDb}
             />
           </div>
         )}
